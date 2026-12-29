@@ -74,9 +74,15 @@
     </div>
     <div class="shop">
       <div class="menu-main">
-        <div class="menu-search">
-          <label class="menu-search-label" for="menusearch">Search menu</label>
-          <input type="search" id="menusearch" placeholder="Search items…" autocomplete="off" enterkeyhint="search">
+        <div class="menu-head">
+          <label class="menu-search-label" for="menusearch">Find an item</label>
+          <div class="menu-search-row">
+            <span class="menu-search-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            </span>
+            <input type="search" id="menusearch" placeholder="Search menu — name, category, description" autocomplete="off" enterkeyhint="search" aria-label="Search menu items">
+            <button type="button" class="menu-search-clear hidden" id="menusearchclear" aria-label="Clear search">Clear</button>
+          </div>
         </div>
         <p class="cat-hint hidden" id="cathint"></p>
         <div class="catbar" id="catbar"></div>
@@ -837,7 +843,7 @@ function applyMenu(d){
 }
 function openShop(st){
   S.store=st;S.menu=null;S.cat="all";S.menuQuery="";S.menuShow=MENU_CHUNK;S.cart=S.cart&&S.cart.length?S.cart:[];
-  const _ms=$("#menusearch");if(_ms)_ms.value="";
+  const _ms=$("#menusearch");if(_ms)_ms.value="";syncMenuSearchChrome();
   S.feeQuote=null;
   S.mode=S.brand.fulfill[0];
   if(S.brand.curbside)S.mode="curbside";
@@ -868,7 +874,7 @@ function renderCats(){
   $("#catbar").querySelectorAll(".cat").forEach(b=>b.classList.toggle("on",b.dataset.c===S.cat));
   $("#catbar").querySelectorAll(".cat").forEach(b=>b.onclick=()=>{
     S.cat=b.dataset.c;S.menuQuery="";S.menuShow=MENU_CHUNK;
-    const ms=$("#menusearch");if(ms)ms.value="";
+    const ms=$("#menusearch");if(ms)ms.value="";syncMenuSearchChrome();
     $("#catbar").querySelectorAll(".cat").forEach(x=>x.classList.toggle("on",x===b));
     syncMenuSearchHint();
     renderItems();
@@ -896,6 +902,12 @@ function filteredMenuItems(){
   if(q)items=items.filter(it=>itemMatchesMenuSearch(it,q));
   else if(S.cat!=="all")items=items.filter(it=>itemInCategory(it,S.cat));
   return items;
+}
+function syncMenuSearchChrome(){
+  const inp=$("#menusearch"), clr=$("#menusearchclear"), row=inp?.closest(".menu-search-row");
+  const on=!!inp?.value.trim();
+  if(clr)clr.classList.toggle("hidden",!on);
+  if(row)row.classList.toggle("has-value",on);
 }
 function syncMenuSearchHint(){
   const hintEl=$("#cathint");
@@ -1516,10 +1528,12 @@ $("#zipin").addEventListener("change",()=>{const v=$("#zipin").value.trim();if(/
   const inp=$("#menusearch");
   if(!inp||inp.dataset.bound)return;
   inp.dataset.bound="1";
+  const clr=$("#menusearchclear");
   let deb;
   const apply=()=>{
     S.menuQuery=inp.value;
     S.menuShow=MENU_CHUNK;
+    syncMenuSearchChrome();
     if(S.menuQuery.trim())S.cat="all";
     if(S.menu){
       $("#catbar")?.querySelectorAll(".cat").forEach(x=>x.classList.toggle("on",x.dataset.c===S.cat));
@@ -1529,6 +1543,7 @@ $("#zipin").addEventListener("change",()=>{const v=$("#zipin").value.trim();if(/
   };
   inp.addEventListener("input",()=>{clearTimeout(deb);deb=setTimeout(apply,180);});
   inp.addEventListener("search",apply);
+  if(clr)clr.onclick=()=>{inp.value="";inp.focus();apply();};
 })();
 const _np=new URLSearchParams(location.search).get("np_checkout");
 if(_np){
