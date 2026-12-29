@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251230">
+<link rel="stylesheet" href="foodrun.css?v=20251230b">
 </head>
 <body>
 
@@ -24,6 +24,7 @@
     </nav>
     <div class="hactions">
       <span class="userbal hidden" id="userbal" title="Account balance"></span>
+      <button class="btn ghost hidden" type="button" id="ordersbtn" style="font-size:13px;padding:8px 14px">Orders</button>
       <button class="btn ghost authbtn" type="button" id="authbtn" style="font-size:13px;padding:8px 14px">Sign in</button>
       <button class="cartpill" id="cartpill" type="button" title="View cart"><span class="cnt" id="cartcnt">0</span><span id="cartpillamt">$0.00</span></button>
       <button class="keybtn hidden" id="keybtn" type="button">API key</button>
@@ -226,14 +227,89 @@ function loadRemoteConfig(){
 function logOrder(row){
   fetch("/api/orders/log",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(row)}).catch(()=>{});
 }
+function buildClientLogRow(status,extra){
+  const lp=S.lastPayment||{};
+  return {
+    job_id:S.job,status,
+    zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+    store_name:S.store?.name,mode:S.mode,
+    items_summary:typeof itemsSummary==="function"?itemsSummary():"",
+    payment_method:lp.method||"",
+    customer_total:typeof customerCheckoutTotal==="function"?money(customerCheckoutTotal()):"",
+    service_fee:0,
+    user_id:S.user?.id||"",user_email:S.user?.email||"",
+    crypto_checkout_id:lp.checkoutId||"",
+    crypto_amount_usd:lp.total??(typeof customerCheckoutTotal==="function"?customerCheckoutTotal():null),
+    crypto_provider:lp.provider||"",
+    nowpayments_payment_id:lp.nowpaymentsPaymentId||"",
+    nowpayments_invoice_id:lp.invoiceId||"",
+    ...extra,
+  };
+}
+function orderStatusLabel(st){
+  const m={confirmed:"Confirmed",queued:"Preparing",awaiting_crypto:"Awaiting crypto payment",crypto_paid:"Crypto paid · placing order",failed:"Failed"};
+  return m[st]||st||"—";
+}
+function openOrderHistory(){
+  if(!S.user){openAuth("login");return;}
+  sheet(`<h3>Your orders</h3><p class="sub">Recent orders on this account.</p><div id="orderhist">Loading…</div>`,
+  ()=>{
+    fetch("/api/orders/mine",{credentials:"same-origin"})
+      .then(r=>r.json().then(d=>({ok:r.ok,d})))
+      .then(({ok,d})=>{
+        const box=$("#orderhist");
+        if(!box)return;
+        if(!ok)throw new Error(d.error||"Could not load orders");
+        const rows=(d.orders||[]).filter(o=>o.status!=="awaiting_crypto"||o.crypto_checkout_id);
+        if(!rows.length){box.innerHTML='<p class="empty">No orders yet. Place one from the menu — it will show up here.</p>';return;}
+        box.innerHTML=rows.map(o=>{
+          const st=o.status;
+          const cls=st==="confirmed"?"ok":st==="failed"?"bad":"wait";
+          const when=o.logged_at?new Date(o.logged_at).toLocaleString():"";
+          return `<button type="button" class="orderhist-row" data-job="${esc(o.job_id||"")}">
+            <span class="orderhist-when">${esc(when)}</span>
+            <strong>${esc(o.brand_name||o.brand||"Order")}</strong>
+            <span class="orderhist-meta">${esc(o.store_name||"")} · ${esc(orderStatusLabel(st))}${o.customer_total?` · ${esc(o.customer_total)}`:""}</span>
+            <span class="badge ${cls}">${esc(st)}</span>
+          </button>`;
+        }).join("");
+        box.querySelectorAll(".orderhist-row").forEach(btn=>{
+          btn.onclick=()=>{
+            const jid=btn.dataset.job;
+            const ord=rows.find(x=>String(x.job_id)===String(jid));
+            const ost=ord?.status||"queued";
+            if(!jid){toast("No tracking ID yet — refresh in a minute",1);return;}
+            closeSheet();
+            S.job=jid;
+            try{
+              const raw=sessionStorage.getItem(ORDER_KEY);
+              const cur=raw?JSON.parse(raw):{};
+              sessionStorage.setItem(ORDER_KEY,JSON.stringify({...cur,jobId:jid,phase:ost==="confirmed"?"confirmed":ost==="failed"?"failed":"polling"}));
+            }catch(_){}
+            setStep(5);
+            if(ost==="confirmed"||ost==="failed"){
+              api("/food/api/v1/orders/"+encodeURIComponent(jid)).then(d=>{
+                if(d.status==="confirmed")renderReceipt(d);
+                else if(d.status==="failed")renderFailed(d);
+                else startTrack(jid);
+              }).catch(()=>startTrack(jid));
+            }else startTrack(jid);
+          };
+        });
+      })
+      .catch(e=>{const box=$("#orderhist");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
+  });
+}
 function syncAuthUI(){
-  const btn=$("#authbtn"),bal=$("#userbal");
+  const btn=$("#authbtn"),bal=$("#userbal"),ob=$("#ordersbtn");
   if(S.user){
     if(btn){btn.textContent="Sign out";btn.dataset.mode="out";}
     if(bal){bal.textContent=money(S.user.balance);bal.classList.remove("hidden");bal.title=S.user.email+" · balance";}
+    if(ob)ob.classList.remove("hidden");
   }else{
     if(btn){btn.textContent="Sign in";btn.dataset.mode="in";}
     if(bal)bal.classList.add("hidden");
+    if(ob)ob.classList.add("hidden");
     if(S.payMethod==="balance")S.payMethod=balancePayEnabled()?"crypto":"crypto";
   }
 }
@@ -283,6 +359,7 @@ $("#authbtn").onclick=()=>{
   }
   openAuth("login");
 };
+$("#ordersbtn")?.addEventListener("click",openOrderHistory);
 // customer-facing retail price for a menu item: override wins, else menu cost × (1 − discount)
 function retailOf(it){
   const o=overrides()[S.brand.slug+":"+it.product_id];
@@ -1228,7 +1305,7 @@ function openReview(body){
       if(cryptoUsesNowpayments()){
         $("#placebtn").disabled=true;$("#placebtn").textContent="Opening payment…";
         fetch("/api/payments/nowpayments/checkout",{
-          method:"POST",headers:{"Content-Type":"application/json"},
+          method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({
             price_amount:customerCheckoutTotal(),
             woolix_payload:p,
@@ -1293,6 +1370,7 @@ function paymentSummaryHtml(lp,d){
 function startTrack(jobId){
   S.job=jobId;
   if(S.lastPayment&&!S.lastPayment.job_id)S.lastPayment.job_id=jobId;
+  logOrder(buildClientLogRow("queued"));
   saveActiveOrder("polling");
   setStep(5);
   showTrackPollingUi();
