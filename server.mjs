@@ -10,6 +10,7 @@ import { randomUUID } from "crypto";
 import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-sync.mjs";
 import { finalizeCheckout, markPendingFromIpn, startNowpaymentsCheckout } from "./lib/crypto-checkout.mjs";
 import { nowpaymentsConfigured, verifyIpnSignature } from "./lib/nowpayments.mjs";
+import { getZipAvailability } from "./lib/zip-availability.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -199,6 +200,47 @@ app.get("/api/store-config", (_req, res) => {
 
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, proxy: !!API_KEY, nowpayments: nowpaymentsConfigured() });
+});
+
+app.get("/api/bootstrap", (_req, res) => {
+  const c = readStoreConfig();
+  res.setHeader("Cache-Control", "public, max-age=60");
+  res.json({
+    ok: true,
+    proxy: !!API_KEY,
+    nowpayments: nowpaymentsConfigured(),
+    config: {
+      discount: c.discount ?? 50,
+      overrides: c.overrides || {},
+      brands: c.brands || [],
+      payments: publicPayments(c),
+      useProxy: !!API_KEY,
+    },
+    brands: getMergedBrands(c.brands || []),
+  });
+});
+
+app.get("/api/zip/:zip", async (req, res) => {
+  const zip = String(req.params.zip || "").trim();
+  if (!API_KEY) {
+    res.status(503).json({ error: "FOODRUN_API_KEY is not set on the server." });
+    return;
+  }
+  try {
+    const c = readStoreConfig();
+    const slugs = getMergedBrands(c.brands || []).map((b) => b.slug);
+    const result = await getZipAvailability({
+      zip,
+      apiBase: API_BASE,
+      apiKey: API_KEY,
+      dataDir: DATA_DIR,
+      slugs,
+    });
+    res.setHeader("Cache-Control", "private, max-age=120");
+    res.json(result);
+  } catch (e) {
+    res.status(e.message === "Invalid ZIP" ? 400 : 502).json({ error: e.message || "ZIP lookup failed" });
+  }
 });
 
 /* ——— NOWPayments crypto checkout ——— */
@@ -531,7 +573,16 @@ app.post("/api/admin/verify", (req, res) => {
   else res.status(401).json({ error: "Wrong password" });
 });
 
-app.use(express.static(__dirname, { index: "index.html" }));
+app.use(
+  express.static(__dirname, {
+    index: "index.html",
+    setHeaders(res, filePath) {
+      if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache");
+      else if (/\.(css|svg|ico|woff2?)$/i.test(filePath))
+        res.setHeader("Cache-Control", "public, max-age=86400");
+    },
+  })
+);
 
 app.listen(PORT, () => {
   console.log(`FoodRun → http://localhost:${PORT}`);

@@ -186,17 +186,30 @@ function rebuildBrands(){
 const discountPct = ()=>(FR_CFG.discount!=null?FR_CFG.discount:50);
 function overrides(){return FR_CFG.overrides||{}}
 function sharedKey(){return FR_CFG.key||""}
+function applyStoreConfig(c){
+  if(!c)return;
+  if(c.useProxy)USE_PROXY=true;
+  if(c.discount!=null)FR_CFG.discount=c.discount;
+  if(c.overrides)FR_CFG.overrides=c.overrides;
+  if(c.brands)FR_CFG.brands=c.brands;
+  if(c.payments)FR_CFG.payments=c.payments;
+}
 function loadRemoteConfig(){
-  return fetch("/api/health").then(r=>r.ok?r.json():null).then(h=>{
-    if(h&&h.proxy)USE_PROXY=true;
-  }).catch(()=>{}).then(()=>fetch("/api/store-config").then(r=>r.ok?r.json():null)).then(c=>{
-    if(!c)return;
-    if(c.useProxy)USE_PROXY=true;
-    if(c.discount!=null)FR_CFG.discount=c.discount;
-    if(c.overrides)FR_CFG.overrides=c.overrides;
-    if(c.brands)FR_CFG.brands=c.brands;
-    if(c.payments)FR_CFG.payments=c.payments;
-    rebuildBrands();refreshPricing();syncKeyBtn();
+  return fetch("/api/bootstrap").then(r=>r.ok?r.json():null).then(b=>{
+    if(b&&b.ok){
+      if(b.proxy)USE_PROXY=true;
+      applyStoreConfig(b.config);
+      if(b.brands&&b.brands.length)setBrands(b.brands);
+      else rebuildBrands();
+      refreshPricing();syncKeyBtn();
+      return;
+    }
+    return fetch("/api/health").then(r=>r.ok?r.json():null).then(h=>{
+      if(h&&h.proxy)USE_PROXY=true;
+    }).catch(()=>{}).then(()=>fetch("/api/store-config").then(r=>r.ok?r.json():null)).then(c=>{
+      applyStoreConfig(c);
+      rebuildBrands();refreshPricing();syncKeyBtn();
+    });
   }).catch(()=>{});
 }
 function logOrder(row){
@@ -234,7 +247,7 @@ function api(path,opts={}){
     });
 }
 const MENU_CHUNK=36;
-const ZIP_PROBE_CONCURRENCY=8;
+const ZIP_PROBE_CONCURRENCY=12;
 async function mapPool(list,limit,fn){
   const out=new Array(list.length);let i=0;
   const run=async()=>{while(i<list.length){const j=i++;out[j]=await fn(list[j],j);}};
@@ -353,7 +366,7 @@ function runAutoQuote(collect, onDone){
     });
 }
 function bindQuoteRefresh(collect, onDone){
-  const tick=()=>{clearTimeout(S.quoteTimer);S.quoteTimer=setTimeout(()=>runAutoQuote(collect,onDone),450);};
+  const tick=()=>{clearTimeout(S.quoteTimer);S.quoteTimer=setTimeout(()=>runAutoQuote(collect,onDone),900);};
   ["dstreet","dcity","dstate","dzip","dphone","dtip","ptime","pname"].forEach(id=>{
     const el=$("#"+id);
     if(el){el.addEventListener("input",tick);el.addEventListener("change",tick);}
@@ -414,13 +427,31 @@ $("#zipgo").onclick=()=>{
   $("#brandgrid").innerHTML='<div class="skel" style="height:160px"></div>'.repeat(6);
   setStep(2);
   if(DEMO){S.avail={fg:DEMO_STORES};renderBrands();return}
+  const done=(avail,cached)=>{
+    S.avail=avail||{};
+    renderBrands();
+    if(cached&&avail&&Object.keys(avail).length){
+      $("#brandhint").textContent+=$("#brandhint").textContent.includes("cached")?"":" · instant (cached)";
+    }
+  };
+  if(USE_PROXY){
+    fetch("/api/zip/"+encodeURIComponent(z))
+      .then(r=>r.json().then(d=>({ok:r.ok,d})))
+      .then(({ok,d})=>{
+        if(!ok)throw new Error(d.error||"ZIP lookup failed");
+        done(d.avail,!!d.cached);
+      })
+      .catch(e=>{toast(e.message,1);$("#brandhint").textContent="Could not load restaurants — try again.";$("#brandgrid").innerHTML="";});
+    return;
+  }
   mapPool(BRANDS,ZIP_PROBE_CONCURRENCY,b=>
     api(`/${b.slug}/api/v1/stores?zip=${encodeURIComponent(z)}&limit=8`)
       .then(d=>({slug:b.slug,stores:(d&&d.stores)||[]}))
       .catch(()=>({slug:b.slug,stores:[]}))
   ).then(rs=>{
-    rs.forEach(r=>{if(r.stores.length)S.avail[r.slug]=r.stores});
-    renderBrands();
+    const avail={};
+    rs.forEach(r=>{if(r.stores.length)avail[r.slug]=r.stores});
+    done(avail,false);
   });
 };
 $("#zipin").addEventListener("keydown",e=>{if(e.key==="Enter")$("#zipgo").click()});
@@ -998,7 +1029,9 @@ const _np=new URLSearchParams(location.search).get("np_checkout");
 if(_np){
   loadRemoteConfig().then(()=>handleNpReturn(_np));
 }else{
-  loadRemoteConfig().then(()=>loadBrands()).finally(()=>{syncKeyBtn();refreshPricing();setStep(1);});
+  loadRemoteConfig().then(()=>{
+    if(!BRANDS.length)return loadBrands();
+  }).finally(()=>{syncKeyBtn();refreshPricing();setStep(1);});
 }
 </script>
 </body>
