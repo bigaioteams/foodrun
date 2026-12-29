@@ -327,18 +327,63 @@ function enrichMenuCategories(menu){
 }
 function menuCacheKey(brandSlug,storeId){return "fr_menu_v2_"+brandSlug+"_"+storeId;}
 const SESSION_KEY="fr_session_v1";
+const ORDER_KEY="fr_active_order_v1";
+const ORDER_TTL_MS=7*24*60*60*1000;
 let restoringSession=false;
+function saveActiveOrder(phase="polling"){
+  if(!S.job)return;
+  try{
+    localStorage.setItem(ORDER_KEY,JSON.stringify({
+      jobId:S.job,
+      savedAt:Date.now(),
+      phase,
+      lastPayment:S.lastPayment||null,
+      zip:S.zip||"",
+      brandSlug:S.brand?.slug||"",
+      brandName:S.brand?.name||"",
+      storeName:S.store?.name||"",
+      mode:S.mode||"pickup",
+    }));
+  }catch{}
+}
+function loadActiveOrder(){
+  try{
+    const o=JSON.parse(localStorage.getItem(ORDER_KEY)||"null");
+    if(!o?.jobId)return null;
+    if(Date.now()-(o.savedAt||0)>ORDER_TTL_MS){
+      localStorage.removeItem(ORDER_KEY);
+      return null;
+    }
+    return o;
+  }catch{return null}
+}
+function clearActiveOrder(){
+  try{localStorage.removeItem(ORDER_KEY);}catch{}
+}
+function applyOrderContext(ord){
+  if(!ord)return;
+  S.job=ord.jobId||S.job;
+  if(ord.lastPayment)S.lastPayment=ord.lastPayment;
+  if(ord.zip){S.zip=ord.zip;const zi=$("#zipin");if(zi)zi.value=ord.zip;}
+  if(ord.brandSlug&&brandBySlug[ord.brandSlug])S.brand=brandBySlug[ord.brandSlug];
+  else if(ord.brandName)S.brand={slug:ord.brandSlug||"",name:ord.brandName};
+  if(ord.storeName)S.store={...(S.store||{}),name:ord.storeName};
+  if(ord.mode)S.mode=ord.mode;
+}
 function saveSession(){
   if(restoringSession)return;
   try{
+    const step=Number(document.body.dataset.step)||1;
     sessionStorage.setItem(SESSION_KEY,JSON.stringify({
-      step:Number(document.body.dataset.step)||1,
+      step,
       zip:S.zip||"",
       brandSlug:S.brand?.slug||"",
       storeId:S.store?.id!=null?String(S.store.id):"",
       mode:S.mode,
       cart:S.cart,
       avail:S.avail,
+      job:step===5?S.job||"": "",
+      lastPayment:step===5?S.lastPayment:null,
     }));
   }catch{}
 }
@@ -360,10 +405,59 @@ function setStep(n,opts={}){
   const _mob=$("#mobcart");if(_mob&&step!==4)_mob.classList.remove("on");
   if(!opts.noScroll)window.scrollTo({top:0});
   if(!opts.skipHistory&&!opts.silent){
-    const h=step===1?"":`step-${step}`;
-    history.pushState({frStep:step},"",h?("#"+h):location.pathname+location.search);
+    let h="";
+    if(step===5&&S.job)h=`order-${encodeURIComponent(S.job)}`;
+    else if(step>1)h=`step-${step}`;
+    history.pushState({frStep:step,frJob:S.job||null},"",h?("#"+h):location.pathname+location.search);
   }
   saveSession();
+}
+async function restoreActiveOrder(ord){
+  if(!ord?.jobId)return false;
+  restoringSession=true;
+  applyOrderContext(ord);
+  S.job=ord.jobId;
+  setStep(5,{skipHistory:true,silent:true,noScroll:true});
+  restoringSession=false;
+  try{
+    const d=await api("/food/api/v1/orders/"+encodeURIComponent(S.job));
+    const stt=d.status;
+    if(stt==="confirmed"){renderReceipt(d);return true}
+    if(stt==="failed"){await reportJobStatus("failed",d);renderFailed(d);return true}
+    showTrackPollingUi();
+    poll();
+    return true;
+  }catch(e){
+    $("#trackbox").innerHTML=`
+      <div class="backbar"><button type="button" class="back" id="ordhome">← Home</button></div>
+      <h2>Your order</h2>
+      <p class="sub">Job <code>${esc(S.job)}</code></p>
+      <p class="payhint warn">${esc(e.message)}</p>
+      <div class="btnrow"><button type="button" class="btn" id="ordretry">Try again</button></div>`;
+    $("#ordretry")?.addEventListener("click",()=>restoreActiveOrder(ord));
+    $("#ordhome")?.addEventListener("click",()=>{clearActiveOrder();location.href=location.pathname});
+    return true;
+  }
+}
+function showTrackPollingUi(){
+  const lp=S.lastPayment||{};
+  const pend=lp.method==="balance"&&lp.charged!=null
+    ?`<p class="sub payhint good">Charged ${money(lp.charged)} from your balance · ${money(lp.balanceAfter!=null?lp.balanceAfter:S.user?.balance)} left</p>`:"";
+  $("#trackbox").innerHTML=`
+    <div class="backbar"><button type="button" class="back" id="trackhome">← Keep shopping later</button></div>
+    <h2>Placing your order…</h2>${pend}<p class="sub">Job <code>${esc(S.job)}</code> · hang tight.</p><div class="spin"></div>`;
+  $("#trackhome")?.addEventListener("click",()=>setStep(1,{skipHistory:false}));
+}
+async function bootRestore(){
+  const hash=location.hash.replace(/^#/,"");
+  const m=hash.match(/^order-(.+)$/);
+  const fromStore=loadActiveOrder();
+  const jobId=m?decodeURIComponent(m[1]):fromStore?.jobId;
+  if(jobId){
+    const ord={...(fromStore||{}),jobId};
+    if(await restoreActiveOrder(ord))return;
+  }
+  await restoreSession();
 }
 async function restoreSession(){
   let raw;try{raw=sessionStorage.getItem(SESSION_KEY);}catch{raw=null}
@@ -398,6 +492,10 @@ async function restoreSession(){
     if(S.avail[st.brandSlug]){S.stores=S.avail[st.brandSlug];setStep(3,{skipHistory:true,silent:true,noScroll:true});renderStores();}
     else loadStores(st.brandSlug);
   }
+  if(step>=5&&st?.job){
+    restoringSession=false;
+    if(await restoreActiveOrder({...(loadActiveOrder()||{}),jobId:st.job,lastPayment:st.lastPayment})){syncHistoryFromStep();return}
+  }
   if(step>=4&&st?.brandSlug&&st?.storeId&&brandBySlug[st.brandSlug]){
     const slug=st.brandSlug;
     const stores=S.avail[slug]||S.stores||[];
@@ -413,8 +511,10 @@ async function restoreSession(){
 }
 function syncHistoryFromStep(){
   const step=Number(document.body.dataset.step)||1;
-  const url=step===1?location.pathname+location.search:"#step-"+step;
-  history.replaceState({frStep:step},"",url);
+  let url=location.pathname+location.search;
+  if(step===5&&S.job)url=`#order-${encodeURIComponent(S.job)}`;
+  else if(step>1)url=`#step-${step}`;
+  history.replaceState({frStep:step,frJob:S.job||null},"",url);
 }
 function showShopFromSession(){
   let raw=null;try{raw=JSON.parse(sessionStorage.getItem(SESSION_KEY));}catch{}
@@ -440,6 +540,7 @@ window.addEventListener("popstate",e=>{
   else if(step===2){setStep(2,{skipHistory:true});if(S.zip)renderBrands();}
   else if(step===3){setStep(3,{skipHistory:true});if(S.stores.length)renderStores();else if(S.brand)loadStores(S.brand.slug);}
   else if(step===4)showShopFromSession();
+  else if(step===5){const o=loadActiveOrder();if(o)restoreActiveOrder(o);else setStep(1,{skipHistory:true});}
   else setStep(1,{skipHistory:true});
 });
 function cartSubtotal(){return S.cart.reduce((a,l)=>a+l.cost*l.qty,0)}          // menu cost (what the restaurant charges / API validates)
@@ -1105,11 +1206,11 @@ function paymentSummaryHtml(lp,d){
   return `<div class="receipt paysummary">${parts.join("")}</div>`;
 }
 function startTrack(jobId){
-  S.job=jobId;setStep(5);
-  const lp=S.lastPayment||{};
-  const pend=lp.method==="balance"&&lp.charged!=null
-    ?`<p class="sub payhint good">Charged ${money(lp.charged)} from your balance · ${money(lp.balanceAfter!=null?lp.balanceAfter:S.user?.balance)} left</p>`:"";
-  $("#trackbox").innerHTML=`<h2>Placing your order…</h2>${pend}<p class="sub">Hang tight — this usually takes a few seconds.</p><div class="spin"></div>`;
+  S.job=jobId;
+  if(S.lastPayment&&!S.lastPayment.job_id)S.lastPayment.job_id=jobId;
+  saveActiveOrder("polling");
+  setStep(5);
+  showTrackPollingUi();
   poll();
 }
 function handleNpReturn(checkoutId){
@@ -1174,6 +1275,7 @@ function renderReceipt(d){
   const r=d.receipt||{};
   const lp=S.lastPayment||{};
   const fq=S.feeQuote||{};
+  saveActiveOrder("confirmed");
   logOrder({job_id:S.job,status:"confirmed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
     store_name:S.store?.name,mode:S.mode,customer_name:r.customer_name||"",
     order_ref:r.order_id||r.order_ref||"",total:r.total,subtotal:r.subtotal,
@@ -1200,8 +1302,9 @@ function renderReceipt(d){
       ${r.receipt_url?`<a class="btn ghost" href="${esc(r.receipt_url)}" target="_blank" rel="noopener">Open confirmation page</a>`:""}
       ${r.delivery_tracking_url?`<a class="btn" href="${esc(r.delivery_tracking_url)}" target="_blank" rel="noopener">Track courier</a>`:""}
       <button class="btn ghost" id="dlrec">Download receipt card</button>
-      <button class="btn ghost" onclick="location.reload()">New order</button>
+      <button class="btn ghost" id="neworderbtn">New order</button>
     </div>`;
+  $("#neworderbtn")?.addEventListener("click",()=>{clearActiveOrder();location.href=location.pathname});
   const dl=$("#dlrec");
   if(dl)dl.onclick=async()=>{
     try{
@@ -1270,6 +1373,7 @@ function bindCopyRefund(lp,jobId){
 function renderFailed(d){
   const err=d.error||d.message||"failed";
   const lp=S.lastPayment||{};
+  saveActiveOrder("failed");
   logOrder({job_id:S.job,status:"failed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
     store_name:S.store?.name,mode:S.mode,error:err,payment_method:lp.method||"",
     customer_total:lp.total!=null?money(lp.total):money(customerCheckoutTotal()),
@@ -1295,7 +1399,10 @@ function renderFailed(d){
     ${refundNote}
     ${cryptoCard}
     ${S.brand?.woolixOffline?"<p class=\"payhint warn\">This restaurant chain is temporarily offline on Woolix — ordering is not possible yet.</p>":""}
-    <div class="btnrow"><button class="btn" onclick="location.reload()">Try again</button></div>`;
+    <div class="btnrow"><button class="btn" id="failretry">Try again</button>
+    <button type="button" class="btn ghost" id="failnew">New order</button></div>`;
+  $("#failretry")?.addEventListener("click",()=>location.reload());
+  $("#failnew")?.addEventListener("click",()=>{clearActiveOrder();location.href=location.pathname});
     bindCopyRefund(lp,S.job);
   };
   paint();
@@ -1338,7 +1445,7 @@ if(_np){
     if(S.user&&balancePayEnabled())S.payMethod="balance";
   }).finally(()=>{
     syncKeyBtn();syncAuthUI();refreshPricing();
-    restoreSession().catch(()=>setStep(1,{skipHistory:true,silent:true}));
+    bootRestore().catch(()=>setStep(1,{skipHistory:true,silent:true}));
   });
 }
 </script>
