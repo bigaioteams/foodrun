@@ -69,7 +69,11 @@
   </section>
 
   <section id="tab-users" class="hidden">
-    <div id="woolixstrip" class="admin-woolix-banner hidden"></div>
+    <div class="admin-woolix-toolbar">
+      <span class="lede" style="margin:0;flex:1">Woolix API credits (your Woolix account, not customer wallets)</span>
+      <button type="button" class="btn ghost" id="woolixref">Refresh credits</button>
+    </div>
+    <div id="woolixstrip" class="admin-woolix-banner"></div>
     <div class="admin-users-layout">
       <div class="admin-panel" style="margin-bottom:0">
         <h3>Customers</h3>
@@ -254,19 +258,23 @@ function orderTable(rows){
 function renderWoolixStrip(w){
   const el=$("#woolixstrip");
   if(!el)return;
-  if(!w||w.credits_remaining==null&&!w.total_credits_used){
-    el.innerHTML="";
-    el.classList.add("hidden");
-    return;
-  }
-  el.classList.remove("hidden");
+  w=w||{};
   el.innerHTML=`
-    <div class="metric accent"><span>Woolix credits left</span><b>${w.credits_remaining!=null?w.credits_remaining:"—"}</b>
-      <div class="hint">${esc(w.credits_remaining_note||"Updates after each order")}</div></div>
-    <div class="metric"><span>Credits used</span><b>${w.total_credits_used??0}</b><div class="hint">All time</div></div>
+    <div class="metric accent"><span>Woolix credits left</span><b>${w.credits_remaining!=null?esc(w.credits_remaining):"—"}</b>
+      <div class="hint">${esc(w.credits_remaining_note||"Hit Refresh after your first order, or when credits change.")}</div></div>
+    <div class="metric"><span>Credits used</span><b>${w.total_credits_used??0}</b><div class="hint">Confirmed orders</div></div>
     <div class="metric accent"><span>Your Woolix bill</span><b>${moneyNum(w.total_woolix_usd)}</b>
       <div class="hint">$${w.credit_usd_rate||0.25} per credit</div></div>
     <div class="metric"><span>Today</span><b>${w.credits_used_today??0} cr</b><div class="hint">${moneyNum(w.today_woolix_usd)}</div></div>`;
+}
+async function refreshWoolixCredits(){
+  try{
+    const r=await api("/api/admin/woolix/refresh",{method:"POST"});
+    renderWoolixStrip(r.woolix);
+    if(r.ok)toast("Woolix credits: "+r.credits_remaining);
+    else toast(r.error||"Could not refresh",1);
+    return r;
+  }catch(e){toast(e.message,1)}
 }
 let selectedUserId=null;
 function userTable(rows){
@@ -355,12 +363,13 @@ async function loadUsers(){
       await selectUser(selectedUserId);
     }
     const w=await api("/api/admin/woolix").catch(()=>null);
-    if(w?.woolix)renderWoolixStrip(w.woolix);
+    renderWoolixStrip(w?.woolix);
   }catch(e){
     $("#userlist").innerHTML=`<p style='color:var(--dim)'>${esc(e.message)}</p>`;
   }
 }
 $("#userref").onclick=loadUsers;
+$("#woolixref").onclick=refreshWoolixCredits;
 $("#userq").addEventListener("keydown",e=>{if(e.key==="Enter")loadUsers()});
 function moneyNum(n){const x=Number(n);return Number.isFinite(x)?"$"+x.toFixed(2):String(n??"")}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

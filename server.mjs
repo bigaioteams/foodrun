@@ -33,11 +33,14 @@ import {
   reconcileUsersWithConfig,
   restoreUsersFromBackup,
   setUsersChangedHook,
+  clearUsersCache,
 } from "./lib/users.mjs";
 import { summarizeWoolixFromOrders } from "./lib/woolix-summary.mjs";
 import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
 import { tryEnsurePersistentDataDir, persistenceStatus } from "./lib/persistent-data.mjs";
 import { backupFileIfExists, safeCustomerAccountsPatch } from "./lib/data-guard.mjs";
+import { recoverUsersFromAlternateDirs } from "./lib/data-recovery.mjs";
+import { readWoolixSnapshot, writeWoolixSnapshot } from "./lib/woolix-snapshot.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -171,7 +174,18 @@ function writeStoreConfig(patch) {
 
 function syncUsersToStoreConfig() {
   try {
-    writeStoreConfig({ customer_accounts: exportUsersForConfig(DATA_DIR) });
+    const users = exportUsersForConfig(DATA_DIR);
+    const cur = readStoreConfig();
+    const curLen = Array.isArray(cur.customer_accounts) ? cur.customer_accounts.length : 0;
+    if (!users.length && curLen > 0) {
+      console.warn(
+        "syncUsersToStoreConfig: keeping",
+        curLen,
+        "mirrored account(s) — users.json is empty (check disk path / recovery)"
+      );
+      return;
+    }
+    writeStoreConfig({ customer_accounts: users });
   } catch (e) {
     console.warn("syncUsersToStoreConfig:", e.message);
   }
@@ -179,8 +193,45 @@ function syncUsersToStoreConfig() {
 
 setUsersChangedHook(() => syncUsersToStoreConfig());
 
+function woolixSummary() {
+  return summarizeWoolixFromOrders(readOrders(), readWoolixSnapshot(DATA_DIR));
+}
+
+async function pollWoolixCreditsLive() {
+  if (!API_KEY) return { ok: false, error: "FOODRUN_API_KEY is not set on the server." };
+  const orders = readOrders().filter((o) => o.job_id);
+  if (!orders.length) return { ok: false, error: "No Woolix jobs logged yet — complete one order first." };
+  const newest = orders.reduce((a, b) =>
+    !a || (b.logged_at && (!a.logged_at || b.logged_at > a.logged_at)) ? b : a
+  );
+  const jobId = String(newest.job_id);
+  try {
+    const upstream = await fetch(`${API_BASE}/food/api/v1/orders/${encodeURIComponent(jobId)}`, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}` },
+    });
+    const body = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return { ok: false, error: body.error || body.message || `Woolix HTTP ${upstream.status}` };
+    }
+    const rem = body.credit_remaining ?? body.credits_remaining;
+    if (rem == null || rem === "") {
+      return { ok: false, error: "Woolix did not return credit_remaining for that job." };
+    }
+    writeWoolixSnapshot(DATA_DIR, { credits_remaining: rem, job_id: jobId, source: "live_poll" });
+    return { ok: true, credits_remaining: rem, job_id: jobId };
+  } catch (e) {
+    return { ok: false, error: e.message || "Could not reach Woolix." };
+  }
+}
+
 function bootCustomerData() {
+  const recovered = recoverUsersFromAlternateDirs(DATA_DIR, { legacyDir: LEGACY_DATA_DIR });
+  if (recovered.imported) {
+    console.log(`Users import: ${recovered.imported} from ${recovered.from}`);
+    clearUsersCache();
+  }
   restoreUsersFromBackup(DATA_DIR);
+  clearUsersCache();
   const cfg = readStoreConfig();
   const rec = reconcileUsersWithConfig(DATA_DIR, cfg.customer_accounts);
   if (rec.restored || rec.merged) {
@@ -553,6 +604,13 @@ app.post("/api/orders/log", (req, res) => {
     if (r.refunded) syncUsersToStoreConfig();
   }
 
+  if (entry.credits_remaining != null || body.credit_remaining != null) {
+    writeWoolixSnapshot(DATA_DIR, {
+      credits_remaining: entry.credits_remaining ?? body.credit_remaining,
+      job_id: entry.job_id,
+      source: "order_log",
+    });
+  }
   writeOrders(list);
   res.json({ ok: true });
 });
@@ -719,12 +777,25 @@ app.get("/api/admin/data-status", (req, res) => {
   });
 });
 
-app.get("/api/admin/woolix", (req, res) => {
+app.get("/api/admin/woolix", async (req, res) => {
   if (!adminOk(req)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
-  res.json({ woolix: summarizeWoolixFromOrders(readOrders()) });
+  let live = null;
+  if (String(req.query.refresh || "") === "1") {
+    live = await pollWoolixCreditsLive();
+  }
+  res.json({ woolix: woolixSummary(), live });
+});
+
+app.post("/api/admin/woolix/refresh", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const live = await pollWoolixCreditsLive();
+  res.status(live.ok ? 200 : 502).json({ ...live, woolix: woolixSummary() });
 });
 
 app.post("/api/admin/users/:userId/balance", (req, res) => {
@@ -777,7 +848,7 @@ app.get("/api/admin/stats", (req, res) => {
     today_confirmed: todayList.filter((o) => o.status === "confirmed").length,
     failed: list.filter((o) => o.status === "failed").length,
     user_count: users.length,
-    woolix: summarizeWoolixFromOrders(list),
+    woolix: woolixSummary(),
   });
 });
 
