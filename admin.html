@@ -150,7 +150,7 @@ $("#logout").onclick=()=>{sessionStorage.removeItem("fr_admin_pass");location.re
 $("#tabs").onclick=e=>{
   const b=e.target.closest("button[data-tab]");if(!b)return;
   document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));
-  ["overview","orders","restaurants","settings"].forEach(t=>{
+  ["overview","orders","users","restaurants","settings"].forEach(t=>{
     $("#tab-"+t).classList.toggle("hidden",b.dataset.tab!==t);
   });
   if(b.dataset.tab==="orders")loadOrders();
@@ -219,8 +219,12 @@ function userTable(rows){
 }
 async function loadUsers(){
   const q=$("#userq")?.value.trim()||"";
-  const {users}=await api("/api/admin/users?q="+encodeURIComponent(q));
-  $("#userlist").innerHTML=userTable(users);
+  try{
+    const {users}=await api("/api/admin/users?q="+encodeURIComponent(q));
+    $("#userlist").innerHTML=userTable(users||[]);
+  }catch(e){
+    $("#userlist").innerHTML=`<p style='color:var(--dim)'>${esc(e.message)}</p>`;
+  }
 }
 $("#userref").onclick=loadUsers;
 $("#userq").addEventListener("keydown",e=>{if(e.key==="Enter")loadUsers()});
