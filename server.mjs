@@ -24,7 +24,9 @@ import {
   createUser,
   creditBalance,
   deductBalance,
+  exportUsersForConfig,
   findUserById,
+  hydrateUsersFromConfig,
   listUsers,
   publicUser,
 } from "./lib/users.mjs";
@@ -46,7 +48,9 @@ function loadEnvFile() {
 }
 loadEnvFile();
 
-const DATA_DIR = path.join(__dirname, "data");
+const DATA_DIR = process.env.FOODRUN_DATA_DIR
+  ? path.resolve(process.env.FOODRUN_DATA_DIR)
+  : path.join(__dirname, "data");
 const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
 const STORE_CONFIG_FILE = path.join(DATA_DIR, "store-config.json");
 const PORT = Number(process.env.PORT || 3000);
@@ -108,9 +112,26 @@ function readStoreConfig() {
     return { payments: defaultPayments() };
   }
 }
-function writeStoreConfig(cfg) {
-  fs.writeFileSync(STORE_CONFIG_FILE, JSON.stringify(cfg, null, 2));
+function writeStoreConfig(patch) {
+  const cur = readStoreConfig();
+  const next = { ...cur, ...(patch && typeof patch === "object" ? patch : {}) };
+  if (patch?.payments) next.payments = mergePayments({ ...cur.payments, ...patch.payments });
+  if (!patch?.customer_accounts && cur.customer_accounts) next.customer_accounts = cur.customer_accounts;
+  delete next.key;
+  fs.writeFileSync(STORE_CONFIG_FILE, JSON.stringify(next, null, 2));
 }
+
+function syncUsersToStoreConfig() {
+  try {
+    const cfg = readStoreConfig();
+    cfg.customer_accounts = exportUsersForConfig(DATA_DIR);
+    writeStoreConfig(cfg);
+  } catch (e) {
+    console.warn("syncUsersToStoreConfig:", e.message);
+  }
+}
+
+hydrateUsersFromConfig(DATA_DIR, readStoreConfig().customer_accounts);
 
 function requestOrigin(req) {
   if (PUBLIC_ORIGIN) return PUBLIC_ORIGIN;
@@ -244,6 +265,7 @@ app.post("/api/auth/register", (req, res) => {
       password: body.password,
       name: body.name,
     });
+    syncUsersToStoreConfig();
     const token = signSessionToken(row.id);
     res.setHeader("Set-Cookie", sessionCookieHeader(token, httpsRequest(req)));
     res.json({ ok: true, user: publicUser(row) });
@@ -504,12 +526,14 @@ app.post("/api/orders/pay-balance", async (req, res) => {
     const list = readOrders();
     list.unshift(entry);
     writeOrders(list);
+    syncUsersToStoreConfig();
     const fresh = publicUser(findUserById(DATA_DIR, user.id));
     res.json({ ok: true, job_id: placed.job_id, balance: fresh?.balance ?? 0 });
   } catch (e) {
     if (deducted) {
       try {
         creditBalance(DATA_DIR, user.id, total, "Order failed — refund");
+        syncUsersToStoreConfig();
       } catch {
         /* */
       }
@@ -546,6 +570,7 @@ app.post("/api/admin/users/:userId/balance", (req, res) => {
   }
   try {
     const row = adjustBalance(DATA_DIR, req.params.userId, amount, { note, by: "admin" });
+    syncUsersToStoreConfig();
     res.json({ ok: true, user: publicUser(row) });
   } catch (e) {
     res.status(400).json({ error: e.message || "Could not update balance" });
@@ -598,11 +623,7 @@ app.put("/api/admin/config", (req, res) => {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
-  const cur = readStoreConfig();
-  const next = { ...cur, ...req.body };
-  if (req.body?.payments) next.payments = mergePayments({ ...cur.payments, ...req.body.payments });
-  delete next.key;
-  writeStoreConfig(next);
+  writeStoreConfig(req.body || {});
   res.json({ ok: true, config: next });
 });
 

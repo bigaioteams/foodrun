@@ -219,7 +219,7 @@ function orderTable(rows){
   </tr>`;}).join("")}</tbody></table>`;
 }
 function userTable(rows){
-  if(!rows.length)return "<p style='color:var(--dim)'>No users yet.</p>";
+  if(!rows.length)return "<p style='color:var(--dim)'>No users yet. Accounts appear after signup on the live site. If customers registered before the latest deploy, ask them to sign up once more (Render free tier can wipe local files on redeploy).</p>";
   return `<table class="admin-table"><thead><tr><th>Email</th><th>Name</th><th>Balance</th><th>Joined</th></tr></thead><tbody>${
     rows.map(u=>`<tr>
       <td>${esc(u.email)}</td><td>${esc(u.name||"—")}</td><td><strong>${moneyNum(u.balance)}</strong></td>
