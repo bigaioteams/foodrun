@@ -45,12 +45,16 @@ import { summarizeWoolixFromOrders } from "./lib/woolix-summary.mjs";
 import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
 import {
   detectRenderDiskMount,
+  hasMeaningfulContent,
   migrateLegacyDataFiles,
   tryEnsurePersistentDataDir,
   persistenceStatus,
 } from "./lib/persistent-data.mjs";
-import { backupFileIfExists, safeCustomerAccountsPatch } from "./lib/data-guard.mjs";
-import { recoverUsersFromAlternateDirs } from "./lib/data-recovery.mjs";
+import { backupFileIfExists, restoreFromBackupIfEmpty, safeCustomerAccountsPatch } from "./lib/data-guard.mjs";
+import {
+  recoverStoreConfigFromAlternateDirs,
+  recoverUsersFromAlternateDirs,
+} from "./lib/data-recovery.mjs";
 import { readWoolixSnapshot, writeWoolixSnapshot } from "./lib/woolix-snapshot.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -160,11 +164,28 @@ function mergePayments(p) {
     processor: { ...d.processor, ...(x.processor || {}) },
   };
 }
-if (!fs.existsSync(STORE_CONFIG_FILE)) {
-  fs.writeFileSync(
-    STORE_CONFIG_FILE,
-    JSON.stringify({ discount: 50, overrides: {}, brands: [], payments: defaultPayments() }, null, 2)
-  );
+function defaultStoreConfig() {
+  return {
+    discount: 50,
+    overrides: {},
+    brands: [],
+    payments: defaultPayments(),
+    config_updated_at: null,
+  };
+}
+
+function bootStoreConfig() {
+  const legacyResolved = path.resolve(LEGACY_DATA_DIR);
+  const rec = recoverStoreConfigFromAlternateDirs(DATA_DIR, { legacyDir: legacyResolved });
+  if (rec.recovered) console.log(`Store config recovered (${rec.from || "backup"})`);
+  restoreFromBackupIfEmpty(STORE_CONFIG_FILE, () => !hasMeaningfulContent(STORE_CONFIG_FILE));
+  if (!fs.existsSync(STORE_CONFIG_FILE) || !hasMeaningfulContent(STORE_CONFIG_FILE)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(STORE_CONFIG_FILE, JSON.stringify(defaultStoreConfig(), null, 2));
+  }
+  const cfg = readStoreConfig();
+  const d = cfg.discount != null ? cfg.discount : 50;
+  console.log(`FoodRun customer discount: ${d}% (saved in ${STORE_CONFIG_FILE})`);
 }
 
 function readOrders() {
@@ -197,6 +218,8 @@ function writeStoreConfig(patch) {
   }
   const next = { ...cur, ...body };
   if (patch?.payments) next.payments = mergePayments({ ...cur.payments, ...patch.payments });
+  if (patch?.discount != null) next.config_updated_at = new Date().toISOString();
+  else if (body.discount == null && cur.discount != null) next.discount = cur.discount;
   if (!body.customer_accounts && cur.customer_accounts) next.customer_accounts = cur.customer_accounts;
   delete next.key;
   backupFileIfExists(STORE_CONFIG_FILE);
@@ -256,6 +279,8 @@ async function pollWoolixCreditsLive() {
     return { ok: false, error: e.message || "Could not reach Woolix." };
   }
 }
+
+bootStoreConfig();
 
 function bootCustomerData() {
   const recovered = recoverUsersFromAlternateDirs(DATA_DIR, { legacyDir: LEGACY_DATA_DIR });
