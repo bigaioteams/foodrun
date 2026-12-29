@@ -178,7 +178,8 @@ function normalizeBrand(b){
     grad:Array.isArray(b.grad)&&b.grad.length===2?b.grad:["#ff7a45","#ffb347"],
     fulfill:fulfill.length?fulfill:["pickup"],
     min:b.min?+b.min:null,max:b.max?+b.max:200,
-    flat4:!!b.flat4,card:!!b.card,curbside:fulfill.includes("curbside"),note:b.note||""};
+    flat4:!!b.flat4,card:!!b.card,curbside:fulfill.includes("curbside"),note:b.note||"",
+    woolixOffline:!!b.woolixOffline};
 }
 function rebuildBrands(){
   const map=new Map(BRANDS.map(b=>[b.slug,b]));
@@ -325,22 +326,122 @@ function enrichMenuCategories(menu){
   return menu;
 }
 function menuCacheKey(brandSlug,storeId){return "fr_menu_v2_"+brandSlug+"_"+storeId;}
-function setStep(n){
-  document.body.classList.toggle("on-menu",n===4);
-  document.body.dataset.step=String(n);
+const SESSION_KEY="fr_session_v1";
+let restoringSession=false;
+function saveSession(){
+  if(restoringSession)return;
+  try{
+    sessionStorage.setItem(SESSION_KEY,JSON.stringify({
+      step:Number(document.body.dataset.step)||1,
+      zip:S.zip||"",
+      brandSlug:S.brand?.slug||"",
+      storeId:S.store?.id!=null?String(S.store.id):"",
+      mode:S.mode,
+      cart:S.cart,
+      avail:S.avail,
+    }));
+  }catch{}
+}
+function setStep(n,opts={}){
+  const step=Math.max(1,Math.min(5,Number(n)||1));
+  document.body.classList.toggle("on-menu",step===4);
+  document.body.dataset.step=String(step);
   document.querySelectorAll(".steps .st,.steps .sconn").forEach(el=>{
-    el.classList.toggle("on",Number(el.dataset.s)<n);
+    el.classList.toggle("on",Number(el.dataset.s)<step);
   });
   document.querySelectorAll(".steps .st").forEach(el=>{
-    el.classList.toggle("on",Number(el.dataset.s)===n);
+    el.classList.toggle("on",Number(el.dataset.s)===step);
   });
   ["s-zip","s-brands","s-stores","s-shop","s-track"].forEach((id,i)=>{
     const sec=$("#"+id);
-    sec.classList.toggle("hidden",i!==n-1);
-    if(i===n-1){sec.classList.remove("fadein");void sec.offsetWidth;sec.classList.add("fadein");}
+    sec.classList.toggle("hidden",i!==step-1);
+    if(i===step-1){sec.classList.remove("fadein");void sec.offsetWidth;sec.classList.add("fadein");}
   });
-  const _mob=$("#mobcart");if(_mob&&n!==4)_mob.classList.remove("on");window.scrollTo({top:0});
+  const _mob=$("#mobcart");if(_mob&&step!==4)_mob.classList.remove("on");
+  if(!opts.noScroll)window.scrollTo({top:0});
+  if(!opts.skipHistory&&!opts.silent){
+    const h=step===1?"":`step-${step}`;
+    history.pushState({frStep:step},"",h?("#"+h):location.pathname+location.search);
+  }
+  saveSession();
 }
+async function restoreSession(){
+  let raw;try{raw=sessionStorage.getItem(SESSION_KEY);}catch{raw=null}
+  let st=null;
+  if(raw){try{st=JSON.parse(raw);}catch{}}
+  const hash=location.hash.replace(/^#/,"");
+  const hashStep=hash.startsWith("step-")?Number(hash.split("-")[1]):0;
+  const step=hashStep||st?.step||1;
+  if(st?.zip){
+    S.zip=st.zip;
+    $("#zipin").value=st.zip;
+    $("#brandzip").textContent="ZIP "+st.zip;$("#brandzip2").textContent=st.zip;
+  }
+  if(step<=1){setStep(1,{skipHistory:true,silent:true});return}
+  restoringSession=true;
+  if(st?.avail&&Object.keys(st.avail).length)S.avail=st.avail;
+  if(st?.cart?.length)S.cart=st.cart;
+  if(st?.mode)S.mode=st.mode;
+  if(S.zip&&!Object.keys(S.avail).length&&!DEMO){
+    try{
+      const r=await fetch("/api/zip/"+encodeURIComponent(S.zip));
+      const d=await r.json();
+      if(r.ok&&d.avail)S.avail=d.avail;
+    }catch{}
+  }
+  if(step>=2){
+    setStep(2,{skipHistory:true,silent:true,noScroll:true});
+    renderBrands();
+  }
+  if(step>=3&&st?.brandSlug&&brandBySlug[st.brandSlug]){
+    S.brand=brandBySlug[st.brandSlug];
+    if(S.avail[st.brandSlug]){S.stores=S.avail[st.brandSlug];setStep(3,{skipHistory:true,silent:true,noScroll:true});renderStores();}
+    else loadStores(st.brandSlug);
+  }
+  if(step>=4&&st?.brandSlug&&st?.storeId&&brandBySlug[st.brandSlug]){
+    const slug=st.brandSlug;
+    const stores=S.avail[slug]||S.stores||[];
+    const store=stores.find(x=>String(x.id)===String(st.storeId));
+    if(store){
+      S.brand=brandBySlug[slug];
+      openShop(store);
+    }
+  }
+  restoringSession=false;
+  saveSession();
+  syncHistoryFromStep();
+}
+function syncHistoryFromStep(){
+  const step=Number(document.body.dataset.step)||1;
+  const url=step===1?location.pathname+location.search:"#step-"+step;
+  history.replaceState({frStep:step},"",url);
+}
+function showShopFromSession(){
+  let raw=null;try{raw=JSON.parse(sessionStorage.getItem(SESSION_KEY));}catch{}
+  const slug=raw?.brandSlug,storeId=raw?.storeId;
+  if(!slug||!storeId||!brandBySlug[slug]){setStep(2,{skipHistory:true});return}
+  S.brand=brandBySlug[slug];
+  const stores=S.avail[slug]||S.stores||[];
+  const store=stores.find(x=>String(x.id)===String(storeId));
+  if(!store){setStep(3,{skipHistory:true});if(S.stores.length)renderStores();return}
+  if(!S.store||String(S.store.id)!==String(store.id)||!S.menu){
+    restoringSession=true;
+    openShop(store);
+    restoringSession=false;
+  }else{
+    setStep(4,{skipHistory:true,noScroll:true});
+    renderCart();
+    if(S.menu){renderCats();renderItems();}
+  }
+}
+window.addEventListener("popstate",e=>{
+  const step=e.state?.frStep??1;
+  if(step===1)setStep(1,{skipHistory:true});
+  else if(step===2){setStep(2,{skipHistory:true});if(S.zip)renderBrands();}
+  else if(step===3){setStep(3,{skipHistory:true});if(S.stores.length)renderStores();else if(S.brand)loadStores(S.brand.slug);}
+  else if(step===4)showShopFromSession();
+  else setStep(1,{skipHistory:true});
+});
 function cartSubtotal(){return S.cart.reduce((a,l)=>a+l.cost*l.qty,0)}          // menu cost (what the restaurant charges / API validates)
 function cartRetailTotal(){return S.cart.reduce((a,l)=>a+(l.retail!=null?l.retail:l.cost)*l.qty,0)}  // customer-facing total
 function payCfg(){return FR_CFG.payments||{}}
@@ -521,13 +622,18 @@ $("#mobreview").onclick=()=>$("#reviewbtn").click();
 /* ============ step 2: brands (only available at this ZIP) ============ */
 function renderBrands(){
   $("#brandzip").textContent="ZIP "+S.zip;$("#brandzip2").textContent=S.zip;
-  const avail=BRANDS.filter(b=>(S.avail||{})[b.slug]);
+  const avail=BRANDS.filter(b=>(S.avail||{})[b.slug]&&!b.woolixOffline);
+  const paused=BRANDS.filter(b=>(S.avail||{})[b.slug]&&b.woolixOffline);
   if(!avail.length){
-    $("#brandhint").textContent="No restaurants found near this ZIP — try another code.";
+    $("#brandhint").textContent=paused.length
+      ?`${paused.length} chain(s) near this ZIP are temporarily unavailable on Woolix (e.g. Applebee’s). Try another restaurant.`
+      :"No restaurants found near this ZIP — try another code.";
     $("#brandgrid").innerHTML="";
     return;
   }
-  $("#brandhint").textContent=`${avail.length} restaurant${avail.length>1?"s":""} available near ${S.zip}. Pick one to see its locations.`;
+  let hint=`${avail.length} restaurant${avail.length>1?"s":""} available near ${S.zip}. Pick one to see its locations.`;
+  if(paused.length)hint+=` (${paused.length} unavailable for ordering right now.)`;
+  $("#brandhint").textContent=hint;
   $("#brandgrid").innerHTML=avail.map(b=>`
     <button class="brand" data-slug="${b.slug}" style="${gradCss(b)}">
       <div class="top">
@@ -547,7 +653,9 @@ function renderBrands(){
 
 /* ============ step 3: stores ============ */
 function loadStores(slug){
-  S.brand=brandBySlug[slug];S.stores=[];S.cart=[];S.mode=S.brand.fulfill[0];
+  S.brand=brandBySlug[slug];
+  if(S.brand?.woolixOffline){toast("This chain is temporarily unavailable for orders on Woolix.",1);setStep(2);return}
+  S.stores=[];S.cart=[];S.mode=S.brand.fulfill[0];
   $("#storebrand").textContent=S.brand.name;
   $("#storehead").textContent=S.brand.name+" near "+S.zip;
   $("#storelist").innerHTML=Array(4).fill('<div class="skel"></div>').join("");
@@ -596,7 +704,8 @@ function openShop(st){
   $("#shopmeta").textContent=[st.addr,st.city].filter(Boolean).join(", ");
   const _hint=$("#cathint");if(_hint){_hint.textContent="";_hint.classList.add("hidden");}
   $("#catbar").innerHTML="";$("#items").innerHTML='<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
-  setStep(4);renderCart();
+  const stepOpts=restoringSession?{skipHistory:true,silent:true,noScroll:true}:{};
+  setStep(4,stepOpts);renderCart();
   const ck=menuCacheKey(S.brand.slug,st.id);
   try{const raw=sessionStorage.getItem(ck);if(raw){applyMenu(JSON.parse(raw));}}catch{}
   if(S.menu){return}
@@ -783,6 +892,7 @@ function renderCart(){
 /* ============ review + checkout ============ */
 $("#reviewbtn").onclick=()=>{
   const b=brandCartInfo();
+  if(b?.woolixOffline){toast("This chain can't be ordered right now (Woolix offline).",1);return}
   const items=S.cart.map(l=>{
     const it={product_id:l.product_id,name:l.name,quantity:l.qty};
     if(l.choice_ids&&l.choice_ids.length)it.choice_ids=l.choice_ids;
@@ -1055,7 +1165,8 @@ function renderFailed(d){
     store_name:S.store?.name,mode:S.mode,error:d.error||"failed"});
   $("#trackbox").innerHTML=`
     <div class="big-bad">Order failed</div>
-    <p class="sub">${esc(d.error||"The order could not be placed.")}</p>
+    <p class="sub">${esc(d.error||d.message||"The order could not be placed.")}</p>
+    ${S.brand?.woolixOffline?"<p class=\"payhint warn\">This restaurant chain is temporarily offline on Woolix — ordering is not possible yet.</p>":""}
     <div class="btnrow"><button class="btn" onclick="location.reload()">Try again</button></div>`;
 }
 
@@ -1067,7 +1178,8 @@ document.querySelectorAll(".back").forEach(b=>b.onclick=()=>{
   if(t==="stores"){setStep(3);if(S.stores.length)renderStores();else if(S.brand)loadStores(S.brand.slug);}
 });
 
-setStep(1);
+if(!history.state?.frStep)history.replaceState({frStep:1},"",location.pathname+location.search);
+document.body.dataset.step=document.body.dataset.step||"1";
 const _sz=localStorage.getItem("fr_zip");if(_sz)$("#zipin").value=_sz;
 $("#zipin").addEventListener("change",()=>{const v=$("#zipin").value.trim();if(/^\d{5}$/.test(v))localStorage.setItem("fr_zip",v);});
 const _np=new URLSearchParams(location.search).get("np_checkout");
@@ -1077,7 +1189,10 @@ if(_np){
   loadRemoteConfig().then(()=>loadSession()).then(()=>{
     if(!BRANDS.length)return loadBrands();
     if(S.user&&balancePayEnabled())S.payMethod="balance";
-  }).finally(()=>{syncKeyBtn();syncAuthUI();refreshPricing();setStep(1);});
+  }).finally(()=>{
+    syncKeyBtn();syncAuthUI();refreshPricing();
+    restoreSession().catch(()=>setStep(1,{skipHistory:true,silent:true}));
+  });
 }
 </script>
 </body>

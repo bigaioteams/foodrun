@@ -1,0 +1,10 @@
+---
+description: Push FoodRun changes to GitHub after each meaningful update
+alwaysApply: true
+---
+
+When you finish a batch of FoodRun code changes the user asked for:
+
+1. Commit on `main` with a clear message (do not commit secrets or `data/store-config.json`).
+2. Push to `origin` (`bigaioteams/foodrun`) unless the user says not to.
+3. Mention that Render will pick up the deploy (auto-deploy on push when enabled).

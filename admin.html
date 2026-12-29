@@ -268,8 +268,11 @@ $("#filt").onchange=loadOrders;
 
 $("#ssave").onclick=async()=>{
   try{
-    await api("/api/admin/config",{method:"PUT",body:JSON.stringify({discount:Number($("#sdisc").value)||50})});
-    toast("Settings saved");
+    const d=Number($("#sdisc").value);
+    if(!Number.isFinite(d)||d<0||d>100){toast("Enter discount 0–100");return}
+    const r=await api("/api/admin/config",{method:"PUT",body:JSON.stringify({discount:d})});
+    if(r.config?.discount!=null)$("#sdisc").value=r.config.discount;
+    toast("Settings saved — customers see "+d+"% off after refresh");
   }catch(e){toast(e.message)}
 };
 $("#psave").onclick=async()=>{

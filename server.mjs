@@ -8,6 +8,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { randomUUID } from "crypto";
 import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-sync.mjs";
+import { isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
 import { finalizeCheckout, markPendingFromIpn, startNowpaymentsCheckout } from "./lib/crypto-checkout.mjs";
 import { nowpaymentsConfigured, verifyIpnSignature } from "./lib/nowpayments.mjs";
 import { getZipAvailability } from "./lib/zip-availability.mjs";
@@ -123,9 +124,7 @@ function writeStoreConfig(patch) {
 
 function syncUsersToStoreConfig() {
   try {
-    const cfg = readStoreConfig();
-    cfg.customer_accounts = exportUsersForConfig(DATA_DIR);
-    writeStoreConfig(cfg);
+    writeStoreConfig({ customer_accounts: exportUsersForConfig(DATA_DIR) });
   } catch (e) {
     console.warn("syncUsersToStoreConfig:", e.message);
   }
@@ -252,7 +251,7 @@ app.get("/api/bootstrap", (_req, res) => {
       payments: publicPayments(c),
       useProxy: !!API_KEY,
     },
-    brands: getMergedBrands(c.brands || []),
+    brands: brandsForStorefront(c.brands || []),
   });
 });
 
@@ -409,9 +408,16 @@ app.post("/api/payments/nowpayments/ipn", async (req, res) => {
   res.json({ ok: true });
 });
 
+function brandsForStorefront(extraBrands = []) {
+  return getMergedBrands(extraBrands).map((b) => ({
+    ...b,
+    woolixOffline: isWoolixOfflineSlug(b.slug),
+  }));
+}
+
 app.get("/api/brands", (_req, res) => {
   const c = readStoreConfig();
-  res.json(getMergedBrands(c.brands || []));
+  res.json(brandsForStorefront(c.brands || []));
 });
 
 app.get("/api/brands/sync-meta", (_req, res) => {
@@ -623,8 +629,17 @@ app.put("/api/admin/config", (req, res) => {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
-  writeStoreConfig(req.body || {});
-  res.json({ ok: true, config: next });
+  const body = req.body || {};
+  if (body.discount != null) {
+    const d = Number(body.discount);
+    if (!Number.isFinite(d) || d < 0 || d > 100) {
+      res.status(400).json({ error: "Discount must be between 0 and 100." });
+      return;
+    }
+    body.discount = d;
+  }
+  writeStoreConfig(body);
+  res.json({ ok: true, config: readStoreConfig() });
 });
 
 app.post("/api/admin/verify", (req, res) => {
@@ -651,7 +666,9 @@ app.listen(PORT, () => {
   const runSync = async () => {
     try {
       const meta = await syncBrandsFromWoolix();
-      console.log(`Brand sync: ${meta.brandCount} chains (from Woolix OpenAPI)`);
+      console.log(
+        `Brand sync: ${meta.brandCount} chains, ${meta.offlineCount ?? "?"} offline (Woolix OpenAPI)`
+      );
     } catch (e) {
       console.warn("Brand sync skipped:", e.message);
     }
