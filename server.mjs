@@ -11,6 +11,23 @@ import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-
 import { finalizeCheckout, markPendingFromIpn, startNowpaymentsCheckout } from "./lib/crypto-checkout.mjs";
 import { nowpaymentsConfigured, verifyIpnSignature } from "./lib/nowpayments.mjs";
 import { getZipAvailability } from "./lib/zip-availability.mjs";
+import {
+  clearSessionCookieHeader,
+  parseCookies,
+  sessionCookieHeader,
+  signSessionToken,
+  verifySessionToken,
+} from "./lib/auth.mjs";
+import {
+  adjustBalance,
+  authenticateUser,
+  createUser,
+  creditBalance,
+  deductBalance,
+  findUserById,
+  listUsers,
+  publicUser,
+} from "./lib/users.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -42,7 +59,7 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(ORDERS_FILE)) fs.writeFileSync(ORDERS_FILE, "[]");
 function defaultPayments() {
   return {
-    messageFee: 1,
+    balance: { enabled: true },
     crypto: {
       enabled: true,
       mode: nowpaymentsConfigured() ? "nowpayments" : "manual",
@@ -51,11 +68,6 @@ function defaultPayments() {
       network: process.env.FOODRUN_CRYPTO_NETWORK || "TRC20",
       address: process.env.FOODRUN_CRYPTO_ADDRESS || "",
     },
-    message: {
-      enabled: true,
-      contactUrl: process.env.FOODRUN_CONTACT_URL || "https://t.me/",
-      contactDisplay: process.env.FOODRUN_CONTACT_DISPLAY || "Message us",
-    },
     processor: { enabled: false, provider: "" },
   };
 }
@@ -63,9 +75,8 @@ function mergePayments(p) {
   const d = defaultPayments();
   const x = p && typeof p === "object" ? p : {};
   return {
-    messageFee: Number(x.messageFee ?? d.messageFee) || 1,
+    balance: { ...d.balance, ...(x.balance || {}) },
     crypto: { ...d.crypto, ...(x.crypto || {}) },
-    message: { ...d.message, ...(x.message || {}) },
     processor: { ...d.processor, ...(x.processor || {}) },
   };
 }
@@ -95,27 +106,6 @@ function readStoreConfig() {
     return { payments: defaultPayments() };
   }
 }
-function buildContactLink(contactUrl, text) {
-  const url = String(contactUrl || "").trim();
-  const body = encodeURIComponent(text);
-  if (!url) return "";
-  if (/t\.me/i.test(url)) {
-    return `https://t.me/share/url?url=&text=${body}`;
-  }
-  if (url.startsWith("sms:")) {
-    const base = url.split("?")[0];
-    return `${base}?body=${body}`;
-  }
-  if (url.startsWith("mailto:")) {
-    const base = url.includes("?") ? url : url + "?";
-    const join = base.endsWith("?") || base.endsWith("&") ? "" : "&";
-    return `${base}${join}subject=${encodeURIComponent("FoodRun order")}&body=${body}`;
-  }
-  if (url.includes("wa.me") || url.includes("whatsapp")) {
-    return url + (url.includes("?") ? "&" : "?") + "text=" + body;
-  }
-  return url;
-}
 function writeStoreConfig(cfg) {
   fs.writeFileSync(STORE_CONFIG_FILE, JSON.stringify(cfg, null, 2));
 }
@@ -133,7 +123,30 @@ function publicPayments(cfg) {
   const crypto = { ...p.crypto };
   crypto.nowpaymentsReady = nowpaymentsConfigured();
   if (crypto.mode === "nowpayments") delete crypto.address;
-  return { ...p, crypto };
+  return { balance: p.balance, crypto };
+}
+
+function httpsRequest(req) {
+  if (req.secure) return true;
+  const proto = String(req.headers["x-forwarded-proto"] || "").toLowerCase();
+  return proto === "https";
+}
+
+function sessionUser(req) {
+  const cookies = parseCookies(req);
+  const tok = verifySessionToken(cookies.fr_session);
+  if (!tok) return null;
+  const u = findUserById(DATA_DIR, tok.userId);
+  return u ? publicUser(u) : null;
+}
+
+function requireSessionUser(req, res) {
+  const u = sessionUser(req);
+  if (!u) {
+    res.status(401).json({ error: "Sign in to continue." });
+    return null;
+  }
+  return u;
 }
 
 async function placeWoolixOrder(payload) {
@@ -218,6 +231,49 @@ app.get("/api/bootstrap", (_req, res) => {
     },
     brands: getMergedBrands(c.brands || []),
   });
+});
+
+/* ——— Customer accounts ——— */
+app.post("/api/auth/register", (req, res) => {
+  const body = req.body || {};
+  try {
+    const row = createUser(DATA_DIR, {
+      email: body.email,
+      password: body.password,
+      name: body.name,
+    });
+    const token = signSessionToken(row.id);
+    res.setHeader("Set-Cookie", sessionCookieHeader(token, httpsRequest(req)));
+    res.json({ ok: true, user: publicUser(row) });
+  } catch (e) {
+    res.status(400).json({ error: e.message || "Could not register" });
+  }
+});
+
+app.post("/api/auth/login", (req, res) => {
+  const body = req.body || {};
+  try {
+    const row = authenticateUser(DATA_DIR, body.email, body.password);
+    const token = signSessionToken(row.id);
+    res.setHeader("Set-Cookie", sessionCookieHeader(token, httpsRequest(req)));
+    res.json({ ok: true, user: publicUser(row) });
+  } catch (e) {
+    res.status(401).json({ error: e.message || "Login failed" });
+  }
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  res.setHeader("Set-Cookie", clearSessionCookieHeader(httpsRequest(req)));
+  res.json({ ok: true });
+});
+
+app.get("/api/auth/me", (req, res) => {
+  const u = sessionUser(req);
+  if (!u) {
+    res.status(401).json({ error: "Not signed in" });
+    return;
+  }
+  res.json({ user: u });
 });
 
 app.get("/api/zip/:zip", async (req, res) => {
@@ -384,6 +440,8 @@ app.post("/api/orders/log", (req, res) => {
     cart_code: body.cart_code || "",
     service_fee: body.service_fee ?? null,
     customer_total: body.customer_total ?? "",
+    user_id: body.user_id || "",
+    user_email: body.user_email || "",
   };
   const list = readOrders();
   const ix = list.findIndex((o) => o.job_id === entry.job_id);
@@ -393,126 +451,102 @@ app.post("/api/orders/log", (req, res) => {
   res.json({ ok: true });
 });
 
-function newOrderRef() {
-  return randomUUID().replace(/-/g, "").slice(0, 6).toLowerCase();
-}
-
-app.post("/api/orders/handoff", (req, res) => {
-  const body = req.body || {};
-  const woolixPayload =
-    body.woolix_payload && typeof body.woolix_payload === "object" ? body.woolix_payload : null;
-  const legacyCode = String(body.cart_code || "")
-    .trim()
-    .toLowerCase()
-    .replace(/^gc-/i, "");
-  let orderRef = "";
-  let woolixCartCode = "";
-  if (woolixPayload) {
-    orderRef = newOrderRef();
-  } else if (/^[a-z0-9]{6}$/.test(legacyCode)) {
-    woolixCartCode = legacyCode;
-  } else {
-    res.status(400).json({ error: "Invalid order — rebuild your cart and try again." });
+app.post("/api/orders/pay-balance", async (req, res) => {
+  const cfg = readStoreConfig();
+  const balCfg = mergePayments(cfg.payments).balance;
+  if (balCfg.enabled === false) {
+    res.status(400).json({ error: "Pay with balance is not enabled." });
     return;
   }
-  const cfg = readStoreConfig();
-  const fee = Number(cfg.payments?.messageFee ?? 1) || 1;
-  const total = body.customer_total != null ? String(body.customer_total) : "";
-  const name = String(body.customer_name || "").trim();
-  const text = woolixPayload
-    ? [
-        "FoodRun — please place this order",
-        `Order ref: ${orderRef}`,
-        name ? `Name: ${name}` : "",
-        total ? `Total to collect: ${total} (includes $${fee.toFixed(2)} placement fee)` : `Placement fee: $${fee.toFixed(2)}`,
-        body.brand_name || body.brand ? `Restaurant: ${body.brand_name || body.brand}` : "",
-        body.store_name ? `Store: ${body.store_name}` : "",
-        body.mode ? `Mode: ${body.mode}` : "",
-        body.zip ? `ZIP: ${body.zip}` : "",
-        body.items_summary ? `Items: ${body.items_summary}` : "",
-        body.note ? `Note: ${body.note}` : "",
-      ]
-    : [
-        "FoodRun — please place this cart",
-        `Woolix cart code: ${woolixCartCode}`,
-        name ? `Name: ${name}` : "",
-        total ? `Total to collect: ${total} (includes $${fee.toFixed(2)} placement fee)` : `Placement fee: $${fee.toFixed(2)}`,
-        body.brand_name || body.brand ? `Restaurant: ${body.brand_name || body.brand}` : "",
-        body.store_name ? `Store: ${body.store_name}` : "",
-        body.mode ? `Mode: ${body.mode}` : "",
-        body.zip ? `ZIP: ${body.zip}` : "",
-        body.items_summary ? `Items: ${body.items_summary}` : "",
-        body.note ? `Note: ${body.note}` : "",
-      ];
-  const textJoined = text.filter(Boolean).join("\n");
-  const entry = {
-    id: randomUUID(),
-    logged_at: new Date().toISOString(),
-    job_id: "handoff-" + randomUUID().slice(0, 8),
-    status: "pending_handoff",
-    zip: body.zip || "",
-    brand: body.brand || "",
-    brand_name: body.brand_name || "",
-    store_name: body.store_name || "",
-    mode: body.mode || "",
-    customer_name: name,
-    order_ref: orderRef || woolixCartCode,
-    total,
-    subtotal: body.subtotal ?? "",
-    items_summary: body.items_summary || "",
-    payment_method: "message",
-    cart_code: woolixCartCode,
-    woolix_payload: woolixPayload,
-    service_fee: fee,
-    customer_total: total,
-    error: "",
-  };
-  const list = readOrders();
-  list.unshift(entry);
-  writeOrders(list);
-  const contactUrl = buildContactLink(cfg.payments?.message?.contactUrl, textJoined);
-  res.json({
-    ok: true,
-    id: entry.id,
-    order_ref: entry.order_ref,
-    cart_code: woolixCartCode,
-    contactUrl,
-    contactDisplay: cfg.payments?.message?.contactDisplay || "Message us",
-    messageText: textJoined,
-    service_fee: fee,
-  });
+  const user = requireSessionUser(req, res);
+  if (!user) return;
+  const body = req.body || {};
+  const woolixPayload = body.woolix_payload;
+  if (!woolixPayload || typeof woolixPayload !== "object") {
+    res.status(400).json({ error: "woolix_payload required" });
+    return;
+  }
+  const total = Number(body.price_amount);
+  if (!Number.isFinite(total) || total <= 0) {
+    res.status(400).json({ error: "Invalid order total." });
+    return;
+  }
+  let deducted = false;
+  try {
+    deductBalance(DATA_DIR, user.id, total, "FoodRun order");
+    deducted = true;
+    const placed = await placeWoolixOrder(woolixPayload);
+    const name = String(body.customer_name || user.name || "").trim();
+    const entry = {
+      id: randomUUID(),
+      logged_at: new Date().toISOString(),
+      job_id: placed.job_id,
+      status: "queued",
+      zip: body.zip || "",
+      brand: body.brand || "",
+      brand_name: body.brand_name || "",
+      store_name: body.store_name || "",
+      mode: body.mode || "",
+      customer_name: name || user.email,
+      order_ref: "",
+      total: body.customer_total != null ? String(body.customer_total) : moneyUsd(total),
+      subtotal: body.subtotal ?? "",
+      items_summary: body.items_summary || "",
+      payment_method: "balance",
+      service_fee: 0,
+      customer_total: body.customer_total != null ? String(body.customer_total) : moneyUsd(total),
+      user_id: user.id,
+      user_email: user.email,
+      error: "",
+    };
+    const list = readOrders();
+    list.unshift(entry);
+    writeOrders(list);
+    const fresh = publicUser(findUserById(DATA_DIR, user.id));
+    res.json({ ok: true, job_id: placed.job_id, balance: fresh?.balance ?? 0 });
+  } catch (e) {
+    if (deducted) {
+      try {
+        creditBalance(DATA_DIR, user.id, total, "Order failed — refund");
+      } catch {
+        /* */
+      }
+    }
+    const code = e.message === "Insufficient balance." ? 402 : 502;
+    res.status(code).json({ error: e.message || "Order failed" });
+  }
 });
 
-app.post("/api/admin/orders/:orderId/place", async (req, res) => {
+function moneyUsd(n) {
+  return `$${(Number(n) || 0).toFixed(2)}`;
+}
+
+/* ——— Admin API ——— */
+app.get("/api/admin/users", (req, res) => {
   if (!adminOk(req)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
-  const list = readOrders();
-  const ix = list.findIndex((o) => o.id === req.params.orderId);
-  if (ix < 0) {
-    res.status(404).json({ error: "Order not found" });
+  const q = String(req.query.q || "").trim();
+  res.json({ users: listUsers(DATA_DIR, { q, limit: 200 }) });
+});
+
+app.post("/api/admin/users/:userId/balance", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
     return;
   }
-  const o = list[ix];
-  if (!o.woolix_payload || typeof o.woolix_payload !== "object") {
-    res.status(400).json({ error: "This order has no saved cart — use the Woolix cart code manually." });
+  const amount = Number(req.body?.amount);
+  const note = String(req.body?.note || "Admin credit").slice(0, 200);
+  if (!Number.isFinite(amount) || amount === 0) {
+    res.status(400).json({ error: "Enter a non-zero amount (positive to add, negative to deduct)." });
     return;
   }
   try {
-    const placed = await placeWoolixOrder(o.woolix_payload);
-    list[ix] = {
-      ...o,
-      status: "queued",
-      job_id: placed.job_id,
-      woolix_payload: undefined,
-    };
-    writeOrders(list);
-    res.json({ ok: true, job_id: placed.job_id });
+    const row = adjustBalance(DATA_DIR, req.params.userId, amount, { note, by: "admin" });
+    res.json({ ok: true, user: publicUser(row) });
   } catch (e) {
-    list[ix] = { ...o, error: e.message || "Place failed" };
-    writeOrders(list);
-    res.status(502).json({ error: e.message || "Woolix order failed" });
+    res.status(400).json({ error: e.message || "Could not update balance" });
   }
 });
 

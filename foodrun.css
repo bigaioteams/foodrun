@@ -483,3 +483,13 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 .admin-body header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .admin-body header h1 { margin: 0; font-size: 1.35rem; font-weight: 800; }
 .admin-body .hidden { display: none !important; }
+
+.userbal {
+  font-size: 13px; font-weight: 700; color: var(--text);
+  padding: 6px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--panel2); white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .userbal { display: none !important; }
+  .authbtn { padding: 6px 10px !important; font-size: 12px !important; }
+}

@@ -23,6 +23,8 @@
       <span class="st" data-s="4"><i>4</i>Order</span>
     </nav>
     <div class="hactions">
+      <span class="userbal hidden" id="userbal" title="Account balance"></span>
+      <button class="btn ghost authbtn" type="button" id="authbtn" style="font-size:13px;padding:8px 14px">Sign in</button>
       <button class="cartpill" id="cartpill" type="button" title="View cart"><span class="cnt" id="cartcnt">0</span><span id="cartpillamt">$0.00</span></button>
       <button class="keybtn hidden" id="keybtn" type="button">API key</button>
     </div>
@@ -152,7 +154,8 @@ const S = {
   cart:[],                       // {product_id,name,cost,qty,choice_ids,choices,labels}
   job:null, pollTimer:null, quoteTimer:null, modCache:{},
   feeQuote:null,                 // tax / delivery from Woolix preview (pass-through to customer)
-  payMethod:"crypto", lastPayment:null,
+  payMethod:"balance", lastPayment:null,
+  user:null,
 };
 const $ = s=>document.querySelector(s);
 const esc = s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -213,8 +216,58 @@ function loadRemoteConfig(){
   }).catch(()=>{});
 }
 function logOrder(row){
-  fetch("/api/orders/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(row)}).catch(()=>{});
+  fetch("/api/orders/log",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(row)}).catch(()=>{});
 }
+function syncAuthUI(){
+  const btn=$("#authbtn"),bal=$("#userbal");
+  if(S.user){
+    if(btn){btn.textContent="Sign out";btn.dataset.mode="out";}
+    if(bal){bal.textContent=money(S.user.balance);bal.classList.remove("hidden");bal.title=S.user.email+" · balance";}
+  }else{
+    if(btn){btn.textContent="Sign in";btn.dataset.mode="in";}
+    if(bal)bal.classList.add("hidden");
+    if(S.payMethod==="balance")S.payMethod=balancePayEnabled()?"crypto":"crypto";
+  }
+}
+function loadSession(){
+  return fetch("/api/auth/me",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).then(d=>{
+    if(d&&d.user)S.user=d.user;
+    else S.user=null;
+    syncAuthUI();
+  }).catch(()=>{S.user=null;syncAuthUI();});
+}
+function openAuth(mode){
+  const login=mode!=="register";
+  sheet(`<h3>${login?"Sign in":"Create account"}</h3>
+    <p class="sub">Pay with account balance after an admin adds funds.</p>
+    ${login?"":`<div class="field"><label>Name</label><input id="authname" placeholder="First name"></div>`}
+    <div class="field"><label>Email</label><input id="authemail" type="email" autocomplete="username" placeholder="you@example.com"></div>
+    <div class="field"><label>Password</label><input id="authpass" type="password" autocomplete=${login?"current-password":"new-password"} placeholder="6+ characters"></div>
+    <button class="btn" id="authgo" style="width:100%;margin-top:8px">${login?"Sign in":"Register"}</button>
+    <p class="payhint" style="margin-top:12px"><button type="button" class="btn ghost" id="authswitch" style="width:100%">${login?"Need an account? Register":"Already have one? Sign in"}</button></p>`,
+  ()=>{
+    $("#authswitch").onclick=()=>{closeSheet();openAuth(login?"register":"login");};
+    $("#authgo").onclick=()=>{
+      const email=$("#authemail").value.trim(),password=$("#authpass").value;
+      const body=login?{email,password}:{email,password,name:$("#authname")?.value.trim()};
+      fetch("/api/auth/"+(login?"login":"register"),{
+        method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
+      }).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
+        if(!ok)throw new Error(d.error||"Failed");
+        S.user=d.user;S.payMethod="balance";syncAuthUI();closeSheet();toast("Welcome, "+(d.user.name||d.user.email).split("@")[0]);
+      }).catch(e=>toast(e.message,1));
+    };
+  });
+}
+$("#authbtn").onclick=()=>{
+  if(S.user){
+    fetch("/api/auth/logout",{method:"POST",credentials:"same-origin"}).then(()=>{
+      S.user=null;S.payMethod="crypto";syncAuthUI();toast("Signed out");
+    });
+    return;
+  }
+  openAuth("login");
+};
 // customer-facing retail price for a menu item: override wins, else menu cost × (1 − discount)
 function retailOf(it){
   const o=overrides()[S.brand.slug+":"+it.product_id];
@@ -239,7 +292,7 @@ function api(path,opts={}){
   const h={"Accept":"application/json"};
   if(store.key)h.Authorization="Bearer "+store.key;
   if(opts.body)h["Content-Type"]="application/json";
-  return fetch(store.base+path,{method:opts.method||"GET",headers:h,body:opts.body?JSON.stringify(opts.body):undefined})
+  return fetch(store.base+path,{credentials:"same-origin",method:opts.method||"GET",headers:h,body:opts.body?JSON.stringify(opts.body):undefined})
     .then(async r=>{
       let d=null;try{d=await r.json()}catch{}
       if(!r.ok){const e=new Error((d&&(d.error||d.message))||("HTTP "+r.status));e.code=d&&d.code;e.status=r.status;throw e;}
@@ -291,12 +344,12 @@ function setStep(n){
 function cartSubtotal(){return S.cart.reduce((a,l)=>a+l.cost*l.qty,0)}          // menu cost (what the restaurant charges / API validates)
 function cartRetailTotal(){return S.cart.reduce((a,l)=>a+(l.retail!=null?l.retail:l.cost)*l.qty,0)}  // customer-facing total
 function payCfg(){return FR_CFG.payments||{}}
-function messageServiceFee(){const n=Number(payCfg().messageFee);return Number.isFinite(n)?n:1}
+function balancePayEnabled(){const b=payCfg().balance||{};return b.enabled!==false}
 function cryptoUsesNowpayments(){
   const c=payCfg().crypto||{};
   return c.enabled!==false&&c.mode==="nowpayments"&&!!c.nowpaymentsReady;
 }
-function checkoutServiceFee(){return S.payMethod==="message"?messageServiceFee():0}
+function checkoutServiceFee(){return 0}
 function passThroughFees(){
   const f=S.feeQuote||{};
   return round2((Number(f.tax)||0)+(Number(f.delivery_fee)||0)+(Number(f.service_fees)||0)+(Number(f.tip)||0));
@@ -323,7 +376,6 @@ function checkoutBreakdownHtml(){
   if(f.delivery_fee)h+=`<div class="estrow"><span>Delivery fee</span><span>${money(f.delivery_fee)}</span></div>`;
   if(f.service_fees)h+=`<div class="estrow"><span>Service fees</span><span>${money(f.service_fees)}</span></div>`;
   if(f.tip)h+=`<div class="estrow"><span>Tip</span><span>${money(f.tip)}</span></div>`;
-  if(S.payMethod==="message")h+=`<div class="estrow"><span>Placement fee</span><span>${money(messageServiceFee())}</span></div>`;
   h+=`<div class="estrow total"><span>You pay</span><span>${money(customerCheckoutTotal())}</span></div>`;
   return h;
 }
@@ -375,7 +427,6 @@ function bindQuoteRefresh(collect, onDone){
 function refreshCheckoutSheetTotals(){
   const box=$("#chkbreak");if(box)box.innerHTML=checkoutBreakdownHtml();
   const tot=$("#paytotal");if(tot)tot.textContent=money(customerCheckoutTotal());
-  const fe=$("#feerow");if(fe)fe.classList.toggle("hidden",S.payMethod!=="message");
 }
 function itemsSummary(){return S.cart.map(l=>`${l.qty}× ${l.name}`).join(", ")}
 async function copyText(t){
@@ -745,12 +796,12 @@ $("#reviewbtn").onclick=()=>{
   openReview(body,items);
 };
 function openReview(body){
-  S.payMethod=S.payMethod||(payCfg().crypto?.enabled!==false?"crypto":"message");
   const b=brandCartInfo(),st=S.store,pc=payCfg();
   const cryptoOn=pc.crypto?.enabled!==false;
-  const msgOn=pc.message?.enabled!==false;
-  if(!cryptoOn&&msgOn)S.payMethod="message";
-  if(cryptoOn&&!msgOn)S.payMethod="crypto";
+  const balOn=balancePayEnabled()&&!!S.user;
+  if(S.payMethod==="balance"&&!balOn)S.payMethod=cryptoOn?"crypto":"balance";
+  if(S.payMethod==="crypto"&&!cryptoOn)S.payMethod=balOn?"balance":"crypto";
+  if(!cryptoOn&&!balOn){toast("No payment method enabled",1);return;}
   let extra="";
   if(S.mode==="delivery"){
     extra=`<div class="field2">
@@ -772,16 +823,17 @@ function openReview(body){
       <div class="field"><label>Model</label><input id="cvmodel" placeholder="Camry"></div></div>
       <div class="field"><label>Color</label><input id="cvcolor" placeholder="Blue"></div>`;
   }
-  if(b.card&&(S.payMethod==="crypto"||S.payMethod==="message")){
+  if(b.card&&(S.payMethod==="crypto"||S.payMethod==="balance")){
     extra+=`<div class="field"><label>Card to pay remaining balance after discount</label>
       <input id="cardvcc" placeholder="4111222233334444,12/28,123,90210"></div>`;
   }
   const payTabs=`<div class="payblock">
     <div class="paylabel">How you pay</div>
     <div class="modetoggle paytoggle" id="paytoggle">
+      ${balOn?`<button type="button" data-p="balance" class="${S.payMethod==="balance"?"on":""}">Balance ${money(S.user.balance)}</button>`:""}
       ${cryptoOn?`<button type="button" data-p="crypto" class="${S.payMethod==="crypto"?"on":""}">Crypto</button>`:""}
-      ${msgOn?`<button type="button" data-p="message" class="${S.payMethod==="message"?"on":""}">Message cart code (+${money(messageServiceFee())})</button>`:""}
     </div>
+    ${balOn?"":`<p class="payhint" style="font-size:12px;color:var(--muted);margin:0 0 8px">Sign in to pay with account balance.</p>`}
     <div id="paypanel"></div>
   </div>`;
   sheet(`<h3>Checkout</h3>
@@ -815,11 +867,11 @@ function openReview(body){
     const renderPayPanel=()=>{
       refreshCheckoutSheetTotals();
       const pb=$("#placebtn");
-      if(S.payMethod==="message"){
-        const disp=esc(pc.message?.contactDisplay||"us");
-        $("#paypanel").innerHTML=`<p class="payhint">Your cart is saved here. Message ${disp} to pay — we’ll place it on Woolix for you.</p>
-          <p class="payhint" style="font-size:12px;color:var(--muted)">You’ll get a short <strong>order ref</strong> to include in your message (${money(messageServiceFee())} placement fee).</p>`;
-        if(pb)pb.textContent="Open message to place";
+      if(S.payMethod==="balance"){
+        const ok=S.user&&S.user.balance>=customerCheckoutTotal();
+        $("#paypanel").innerHTML=`<p class="payhint">Pay <strong>${money(customerCheckoutTotal())}</strong> from your balance (${money(S.user?.balance||0)} available).</p>
+          ${ok?"":`<p class="payhint warn">Not enough balance — ask support to add funds, or pay with crypto.</p>`}`;
+        if(pb)pb.textContent=ok?"Place order":"Insufficient balance";
       }else if(cryptoUsesNowpayments()){
         $("#paypanel").innerHTML=`<p class="payhint">Pay <strong>${money(customerCheckoutTotal())}</strong> with crypto via <strong>NOWPayments</strong> (many coins). We place your restaurant order after payment confirms.</p>
           <p class="payhint" style="font-size:12px;color:var(--muted)">No extra placement fee for crypto.</p>`;
@@ -850,26 +902,30 @@ function openReview(body){
     $("#placebtn").onclick=()=>{
       const nm=$("#pname").value.trim();
       if(!nm){toast("Add your name for the order",1);return}
-      if(S.payMethod==="message"){
-        const p=collect();
+      const p=collect();
+      if(S.payMethod==="balance"){
+        if(!S.user){toast("Sign in to use balance",1);openAuth("login");return}
+        if(S.user.balance<customerCheckoutTotal()){toast("Insufficient balance",1);return}
         if(b.card&&!p.vcc){toast("Card required to pay the remaining balance",1);return}
-        $("#placebtn").disabled=true;
-        fetch("/api/orders/handoff",{
-          method:"POST",headers:{"Content-Type":"application/json"},
+        $("#placebtn").disabled=true;$("#placebtn").textContent="Placing…";
+        fetch("/api/orders/pay-balance",{
+          method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({
-            woolix_payload:p,customer_name:nm,zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+            price_amount:customerCheckoutTotal(),
+            woolix_payload:p,
+            customer_name:nm,zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
             store_name:S.store?.name,mode:S.mode,subtotal:cartRetailTotal(),customer_total:money(customerCheckoutTotal()),
             items_summary:itemsSummary(),
           }),
         }).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
-          if(!ok)throw new Error(d.error||"Could not send request");
-          closeSheet();
-          if(d.contactUrl)window.open(d.contactUrl,"_blank","noopener");
-          showHandoffDone(d);
-        }).catch(e=>{$("#placebtn").disabled=false;toast(e.message,1)});
+          if(!ok)throw new Error(d.error||"Could not place order");
+          if(d.balance!=null&&S.user)S.user.balance=d.balance;
+          syncAuthUI();
+          S.lastPayment={method:"balance",total:customerCheckoutTotal(),fees:passThroughFees()};
+          closeSheet();startTrack(d.job_id);
+        }).catch(e=>{$("#placebtn").disabled=false;$("#placebtn").textContent="Place order";toast(e.message,1)});
         return;
       }
-      const p=collect();
       if(b.card&&!$("#cardvcc")?.value.trim()&&!p.vcc){toast("Card required to pay the remaining balance",1);return}
       if(cryptoUsesNowpayments()){
         $("#placebtn").disabled=true;$("#placebtn").textContent="Opening payment…";
@@ -901,18 +957,6 @@ function openReview(body){
     };
   });
 }
-function showHandoffDone(d){
-  setStep(5);
-  $("#trackbox").innerHTML=`
-    <h2>Message sent</h2>
-    <p class="sub">Order ref <strong>${esc(d.order_ref||d.cart_code)}</strong> — include this in your message.</p>
-    <p class="sub">Pay <strong>${money(customerCheckoutTotal())}</strong> (${money(messageServiceFee())} placement fee included). We’ll place on Woolix after you message ${esc(d.contactDisplay||"us")}.</p>
-    <div class="btnrow">
-      ${d.contactUrl?`<a class="btn" href="${attrUrl(d.contactUrl)}" target="_blank" rel="noopener">Open message again</a>`:""}
-      <button type="button" class="btn ghost" onclick="location.reload()">New order</button>
-    </div>`;
-}
-
 /* ============ step 5: track + receipt ============ */
 function startTrack(jobId){
   S.job=jobId;setStep(5);
@@ -976,8 +1020,9 @@ function renderReceipt(d){
     tax:fq.tax||r.tax||"",delivery_fee:fq.delivery_fee||"",service_fees:fq.service_fees||"",
     credits_used:d.credit_used,credits_remaining:d.credit_remaining,
     items_summary:(r.items||[]).join(", "),
-    payment_method:lp.method||"crypto",service_fee:lp.method==="message"?messageServiceFee():0,
-    customer_total:money(customerCheckoutTotal())});
+    payment_method:lp.method||"crypto",service_fee:0,
+    customer_total:money(customerCheckoutTotal()),
+    user_id:S.user?.id||"",user_email:S.user?.email||""});
   const rows=[
     ["Restaurant",r.vendor_name],["Store address",r.store_address],
     ["Mode",r.occasion],["Ready time",r.ready_time],
@@ -1027,11 +1072,12 @@ const _sz=localStorage.getItem("fr_zip");if(_sz)$("#zipin").value=_sz;
 $("#zipin").addEventListener("change",()=>{const v=$("#zipin").value.trim();if(/^\d{5}$/.test(v))localStorage.setItem("fr_zip",v);});
 const _np=new URLSearchParams(location.search).get("np_checkout");
 if(_np){
-  loadRemoteConfig().then(()=>handleNpReturn(_np));
+  loadRemoteConfig().then(()=>loadSession()).then(()=>handleNpReturn(_np));
 }else{
-  loadRemoteConfig().then(()=>{
+  loadRemoteConfig().then(()=>loadSession()).then(()=>{
     if(!BRANDS.length)return loadBrands();
-  }).finally(()=>{syncKeyBtn();refreshPricing();setStep(1);});
+    if(S.user&&balancePayEnabled())S.payMethod="balance";
+  }).finally(()=>{syncKeyBtn();syncAuthUI();refreshPricing();setStep(1);});
 }
 </script>
 </body>

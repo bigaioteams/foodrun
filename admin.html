@@ -29,6 +29,7 @@
   <div class="admin-tabs" id="tabs">
     <button type="button" class="on" data-tab="overview">Overview</button>
     <button type="button" data-tab="orders">Orders</button>
+    <button type="button" data-tab="users">Users</button>
     <button type="button" data-tab="restaurants">Restaurants</button>
     <button type="button" data-tab="settings">Settings</button>
   </div>
@@ -43,11 +44,30 @@
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
         <label style="font-size:13px;color:var(--dim)">Filter</label>
         <select id="filt" style="padding:8px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:inherit">
-          <option value="">All</option><option value="confirmed">Confirmed</option><option value="pending_handoff">Pending handoff</option><option value="failed">Failed</option>
+          <option value="">All</option><option value="confirmed">Confirmed</option><option value="queued">Queued</option><option value="failed">Failed</option>
         </select>
         <button type="button" class="btn ghost" id="reford" style="font-size:13px">Refresh</button>
       </div>
       <div id="ordtable-wrap" style="overflow:auto"></div>
+    </div>
+  </section>
+
+  <section id="tab-users" class="hidden">
+    <div class="admin-panel">
+      <h3 style="margin:0 0 12px">Customer accounts</h3>
+      <p style="color:var(--dim);font-size:14px;margin:0 0 12px">Customers register on the storefront. Add balance here so they can pay at checkout.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <input id="userq" placeholder="Search email" style="flex:1;min-width:180px;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:inherit">
+        <button type="button" class="btn ghost" id="userref">Search</button>
+      </div>
+      <div id="userlist" style="overflow:auto"></div>
+    </div>
+    <div class="admin-panel" style="margin-top:16px">
+      <h3 style="margin:0 0 12px">Add balance</h3>
+      <div class="field"><label>User email</label><input id="bcreditemail" placeholder="customer@example.com"></div>
+      <div class="field"><label>Amount ($)</label><input type="number" id="bcreditamt" step="0.01" placeholder="25.00"></div>
+      <div class="field"><label>Note (optional)</label><input id="bcreditnote" placeholder="Top-up"></div>
+      <button type="button" class="btn" id="bcreditsave">Apply credit</button>
     </div>
   </section>
 
@@ -76,8 +96,8 @@
     </div>
     <div class="admin-panel">
       <h3 style="margin:0 0 12px">Payments</h3>
-      <div class="field"><label>Message placement fee ($)</label>
-        <input type="number" id="pfee" min="0" step="0.5" value="1"></div>
+      <p style="margin:0 0 12px;font-size:13px;font-weight:700;color:var(--muted)">Account balance</p>
+      <p style="font-size:12px;color:var(--dim);margin:-4px 0 14px">Customers sign in on the site. You add balance under the <strong>Users</strong> tab.</p>
       <p style="margin:12px 0 8px;font-size:13px;font-weight:700;color:var(--muted)">Crypto</p>
       <div class="field"><label>Crypto checkout</label>
         <select id="pcryptomode"><option value="nowpayments">NOWPayments (recommended)</option><option value="manual">Manual wallet address</option></select></div>
@@ -91,9 +111,6 @@
           <div class="field"><label>Network</label><input id="pnet" placeholder="TRC20"></div>
         </div>
       </div>
-      <p style="margin:12px 0 8px;font-size:13px;font-weight:700;color:var(--muted)">Message to place</p>
-      <div class="field"><label>Contact link (Telegram, SMS, WhatsApp)</label><input id="purl" placeholder="https://t.me/yourname or sms:+15551234567"></div>
-      <div class="field"><label>Display name</label><input id="pdisp" placeholder="@yourname"></div>
       <button type="button" class="btn" id="psave">Save payments</button>
       <p style="font-size:12px;color:var(--dim);margin-top:12px;line-height:1.45">
         Crypto via NOWPayments places the Woolix order only after payment confirms. Manual mode keeps the old “send to wallet” flow.
@@ -137,6 +154,7 @@ $("#tabs").onclick=e=>{
     $("#tab-"+t).classList.toggle("hidden",b.dataset.tab!==t);
   });
   if(b.dataset.tab==="orders")loadOrders();
+  if(b.dataset.tab==="users")loadUsers();
   if(b.dataset.tab==="restaurants")loadBrandAdmin();
 };
 
@@ -176,10 +194,10 @@ async function loadStats(){
 
 function orderTable(rows){
   return `<table class="admin-table"><thead><tr>
-    <th>When</th><th>Status</th><th>Credits</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Ref</th><th></th>
+    <th>When</th><th>Status</th><th>Credits</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th>
   </tr></thead><tbody>${rows.map(o=>{
     const st=o.status;
-    const badge=st==="confirmed"?"ok":st==="pending_handoff"?"fail":"fail";
+    const badge=st==="confirmed"?"ok":st==="queued"?"":"fail";
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(st)}</span></td>
@@ -188,26 +206,41 @@ function orderTable(rows){
     <td>${esc(o.customer_total||o.total||"—")}</td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
     <td>${esc(o.payment_method||"—")}${o.service_fee?`<br><span style="font-size:11px">+${moneyNum(o.service_fee)} fee</span>`:""}</td>
-    <td>${esc(o.order_ref||o.cart_code||o.job_id?.slice(0,8)||"—")}</td>
-    <td>${st==="pending_handoff"&&o.woolix_payload?`<button type="button" class="btn ghost wxplace" data-oid="${esc(o.id)}" style="font-size:12px;padding:6px 10px">Place on Woolix</button>`:""}</td>
+    <td>${esc(o.user_email||o.customer_name||"—")}</td>
   </tr>`;}).join("")}</tbody></table>`;
 }
-async function placeWoolixFromAdmin(btn){
-  const id=btn.dataset.oid;if(!id)return;
-  btn.disabled=true;btn.textContent="Placing…";
-  try{
-    const r=await fetch("/api/admin/orders/"+encodeURIComponent(id)+"/place",{
-      method:"POST",headers:hdr(),
-    });
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.error||"Place failed");
-    toast("Woolix job "+(d.job_id||"started"));
-    await loadStats();await loadOrders();
-  }catch(e){toast(e.message,1);btn.disabled=false;btn.textContent="Place on Woolix";}
+function userTable(rows){
+  if(!rows.length)return "<p style='color:var(--dim)'>No users yet.</p>";
+  return `<table class="admin-table"><thead><tr><th>Email</th><th>Name</th><th>Balance</th><th>Joined</th></tr></thead><tbody>${
+    rows.map(u=>`<tr>
+      <td>${esc(u.email)}</td><td>${esc(u.name||"—")}</td><td><strong>${moneyNum(u.balance)}</strong></td>
+      <td>${fmtDt(u.created_at)}</td></tr>`).join("")
+  }</tbody></table>`;
 }
-document.addEventListener("click",e=>{
-  const b=e.target.closest(".wxplace");if(b)placeWoolixFromAdmin(b);
-});
+async function loadUsers(){
+  const q=$("#userq")?.value.trim()||"";
+  const {users}=await api("/api/admin/users?q="+encodeURIComponent(q));
+  $("#userlist").innerHTML=userTable(users);
+}
+$("#userref").onclick=loadUsers;
+$("#userq").addEventListener("keydown",e=>{if(e.key==="Enter")loadUsers()});
+$("#bcreditsave").onclick=async()=>{
+  const email=$("#bcreditemail").value.trim().toLowerCase();
+  const amount=Number($("#bcreditamt").value);
+  const note=$("#bcreditnote").value.trim()||"Admin credit";
+  if(!email){toast("Enter user email");return}
+  try{
+    const {users}=await api("/api/admin/users?q="+encodeURIComponent(email));
+    const u=users.find(x=>x.email===email);
+    if(!u)throw new Error("User not found — they must register on the site first");
+    await api("/api/admin/users/"+encodeURIComponent(u.id)+"/balance",{
+      method:"POST",body:JSON.stringify({amount,note}),
+    });
+    toast("Balance updated for "+email);
+    $("#bcreditemail").value="";$("#bcreditamt").value="";
+    loadUsers();
+  }catch(e){toast(e.message)}
+};
 function moneyNum(n){const x=Number(n);return Number.isFinite(x)?"$"+x.toFixed(2):String(n??"")}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -232,9 +265,8 @@ $("#psave").onclick=async()=>{
     await api("/api/admin/config",{method:"PUT",body:JSON.stringify({
       ...cur,
       payments:{
-        messageFee:Number($("#pfee").value)||1,
+        balance:{...(cur.payments?.balance||{}),enabled:true},
         crypto:{...(cur.payments?.crypto||{}),mode:$("#pcryptomode").value,payCurrency:$("#ppaycur").value.trim(),address:$("#paddr").value.trim(),label:$("#plabel").value.trim()||"USDT",network:$("#pnet").value.trim(),enabled:true},
-        message:{...(cur.payments?.message||{}),contactUrl:$("#purl").value.trim(),contactDisplay:$("#pdisp").value.trim(),enabled:true},
         processor:cur.payments?.processor||{enabled:false,provider:""},
       },
     })});
@@ -247,7 +279,6 @@ async function boot(){
     const cfg=await api("/api/admin/config");
     $("#sdisc").value=cfg.discount??50;
     const p=cfg.payments||{};
-    $("#pfee").value=p.messageFee??1;
     $("#pcryptomode").value=p.crypto?.mode||"nowpayments";
     $("#ppaycur").value=p.crypto?.payCurrency||"";
     $("#paddr").value=p.crypto?.address||"";
@@ -255,8 +286,6 @@ async function boot(){
     $("#pnet").value=p.crypto?.network||"TRC20";
     $("#manualcrypto").style.display=$("#pcryptomode").value==="manual"?"block":"none";
     $("#pcryptomode").onchange=()=>{$("#manualcrypto").style.display=$("#pcryptomode").value==="manual"?"block":"none";};
-    $("#purl").value=p.message?.contactUrl||"";
-    $("#pdisp").value=p.message?.contactDisplay||"";
     await loadStats();
     await loadBrandAdmin();
   }catch(e){toast(e.message);sessionStorage.removeItem("fr_admin_pass")}
