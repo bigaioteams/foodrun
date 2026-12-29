@@ -31,6 +31,7 @@ import {
   listUsers,
   publicUser,
 } from "./lib/users.mjs";
+import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -473,12 +474,69 @@ app.post("/api/orders/log", (req, res) => {
     user_id: body.user_id || "",
     user_email: body.user_email || "",
   };
-  const list = readOrders();
+  let list = readOrders();
   const ix = list.findIndex((o) => o.job_id === entry.job_id);
-  if (ix >= 0) list[ix] = { ...list[ix], ...entry };
+  if (ix >= 0) list[ix] = mergeOrderPatch(list[ix], entry);
   else list.unshift(entry);
+
+  if (entry.status === "failed") {
+    const r = refundBalanceForFailedJobInList(DATA_DIR, list, entry.job_id, {
+      status: "failed",
+      error: entry.error || "",
+    });
+    list = r.list;
+    if (r.refunded) syncUsersToStoreConfig();
+  }
+
   writeOrders(list);
   res.json({ ok: true });
+});
+
+/** Customer reports Woolix job status; refunds balance if job failed after pay-with-balance. */
+app.post("/api/orders/job-update", (req, res) => {
+  const user = requireSessionUser(req, res);
+  if (!user) return;
+  const body = req.body || {};
+  const jobId = String(body.job_id || "").trim();
+  const status = String(body.status || "").trim().toLowerCase();
+  if (!jobId) {
+    res.status(400).json({ error: "job_id required" });
+    return;
+  }
+  let list = readOrders();
+  const ix = list.findIndex((o) => String(o.job_id) === jobId);
+  if (ix < 0) {
+    res.status(404).json({ error: "Order not found on server." });
+    return;
+  }
+  if (list[ix].user_id && list[ix].user_id !== user.id) {
+    res.status(403).json({ error: "Not your order." });
+    return;
+  }
+  list[ix] = mergeOrderPatch(list[ix], {
+    status: status || list[ix].status,
+    error: body.error != null ? String(body.error) : list[ix].error,
+    logged_at: new Date().toISOString(),
+  });
+
+  let refunded = false;
+  let refundAmount = null;
+  let balance = publicUser(user)?.balance ?? user.balance;
+
+  if (status === "failed") {
+    const r = refundBalanceForFailedJobInList(DATA_DIR, list, jobId, {
+      status: "failed",
+      error: body.error != null ? String(body.error) : "",
+    });
+    list = r.list;
+    refunded = r.refunded;
+    refundAmount = r.amount ?? null;
+    if (r.balance != null) balance = r.balance;
+    if (r.refunded) syncUsersToStoreConfig();
+  }
+
+  writeOrders(list);
+  res.json({ ok: true, refunded, refund_amount: refundAmount, balance });
 });
 
 app.post("/api/orders/pay-balance", async (req, res) => {
@@ -523,11 +581,13 @@ app.post("/api/orders/pay-balance", async (req, res) => {
       subtotal: body.subtotal ?? "",
       items_summary: body.items_summary || "",
       payment_method: "balance",
+      balance_charged: total,
       service_fee: 0,
       customer_total: body.customer_total != null ? String(body.customer_total) : moneyUsd(total),
       user_id: user.id,
       user_email: user.email,
       error: "",
+      refunded_at: "",
     };
     const list = readOrders();
     list.unshift(entry);

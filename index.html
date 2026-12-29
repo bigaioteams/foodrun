@@ -1111,7 +1111,7 @@ function poll(){
     .then(d=>{
       const stt=d.status;
       if(stt==="confirmed"){renderReceipt(d);return}
-      if(stt==="failed"){renderFailed(d);return}
+      if(stt==="failed"){void reportJobStatus("failed",d).then(()=>renderFailed(d));return}
       S.pollTimer=setTimeout(poll,4000);
     })
     .catch(e=>{
@@ -1160,12 +1160,29 @@ function renderReceipt(d){
     }catch{toast("Could not download receipt",1)}
   };
 }
+let lastJobRefund=null;
+function reportJobStatus(status,d){
+  const err=d&&(d.error||d.message)||"";
+  return fetch("/api/orders/job-update",{
+    method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({job_id:S.job,status,error:err}),
+  }).then(r=>r.json().then(j=>({ok:r.ok,j}))).then(({ok,j})=>{
+    if(ok&&j.refunded&&S.user&&j.balance!=null){S.user.balance=j.balance;syncAuthUI();}
+    lastJobRefund=j||null;
+    return j;
+  }).catch(()=>null);
+}
 function renderFailed(d){
+  const err=d.error||d.message||"failed";
   logOrder({job_id:S.job,status:"failed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
-    store_name:S.store?.name,mode:S.mode,error:d.error||"failed"});
+    store_name:S.store?.name,mode:S.mode,error:err,payment_method:(S.lastPayment||{}).method||""});
+  const refundNote=lastJobRefund?.refunded
+    ?"<p class=\"payhint good\">Your balance was refunded automatically.</p>"
+    :(S.lastPayment?.method==="balance"?"<p class=\"payhint warn\">Balance payment detected — refresh the page; if your balance still looks low, contact support with your order time.</p>":"");
   $("#trackbox").innerHTML=`
     <div class="big-bad">Order failed</div>
-    <p class="sub">${esc(d.error||d.message||"The order could not be placed.")}</p>
+    <p class="sub">${esc(err)}</p>
+    ${refundNote}
     ${S.brand?.woolixOffline?"<p class=\"payhint warn\">This restaurant chain is temporarily offline on Woolix — ordering is not possible yet.</p>":""}
     <div class="btnrow"><button class="btn" onclick="location.reload()">Try again</button></div>`;
 }
