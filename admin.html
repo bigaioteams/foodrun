@@ -57,7 +57,10 @@
   <section id="tab-orders" class="hidden">
     <div class="admin-panel">
       <h3>Orders</h3>
-      <p class="lede">Filter by status; Woolix credit cost uses $0.25/credit. For slow NOWPayments, use <strong>Confirm crypto</strong> to refresh payment status and place the order.</p>
+      <p class="lede">Filter by status; Woolix credit cost uses $0.25/credit.
+        <strong>queued</strong> = sent to the restaurant, waiting on them (not “in line for payment”).
+        <strong>confirmed</strong> = restaurant accepted.
+        Use <strong>Confirm &amp; place</strong> / <strong>Confirm payment</strong> when NOWPayments is slow (<code>partially_paid</code>, etc.).</p>
       <div class="admin-toolbar">
         <select id="filt" aria-label="Order status">
           <option value="">All statuses</option><option value="confirmed">Confirmed</option><option value="queued">Queued</option>
@@ -237,17 +240,31 @@ function userLabel(u){
   return u.email.split("@")[0];
 }
 function avatarLetter(u){return esc((userLabel(u)[0]||"?").toUpperCase());}
+function npFullyPaid(st){
+  const s=String(st||"").toLowerCase();
+  return s==="finished"||s==="confirmed";
+}
+function cryptoNeedsAdminAction(o){
+  const cid=o.crypto_checkout_id;
+  if(!cid||o.status==="confirmed"||o.status==="failed")return false;
+  if(!o.job_id)return true;
+  if(o.status==="awaiting_crypto"||o.status==="crypto_paid")return true;
+  const np=String(o.crypto_payment_status||"").toLowerCase();
+  if(np&&!npFullyPaid(np))return true;
+  return false;
+}
 function orderTable(rows){
   return `<table class="admin-table"><thead><tr>
     <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th><th></th>
   </tr></thead><tbody>${rows.map(o=>{
     const st=o.status;
-    const badge=st==="confirmed"?"ok":st==="failed"?"fail":st==="awaiting_crypto"||st==="crypto_paid"?"wait":"";
+    const badge=st==="confirmed"?"ok":st==="failed"?"fail":st==="queued"?"":st==="awaiting_crypto"||st==="crypto_paid"?"wait":"";
     const payExtra=o.crypto_payment_status?`<br><span style="font-size:11px;color:var(--dim)">NP ${esc(o.crypto_payment_status)}</span>`:"";
     const cost=woolixOrderCost(o);
     const cid=o.crypto_checkout_id||"";
-    const showConfirm=cid&&st!=="confirmed"&&(!o.job_id||st==="awaiting_crypto"||st==="crypto_paid");
-  const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm" data-confirm-crypto="${esc(cid)}" style="font-size:12px;padding:6px 10px;white-space:nowrap">Confirm crypto</button>`:"";
+    const showConfirm=cryptoNeedsAdminAction(o);
+    const actLabel=o.job_id?"Confirm payment":"Confirm & place";
+    const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm" data-confirm-crypto="${esc(cid)}" title="Refresh NOWPayments and place if needed" style="font-size:12px;padding:6px 10px;white-space:nowrap">${actLabel}</button>`:"";
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(st)}</span></td>

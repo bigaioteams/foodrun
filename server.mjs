@@ -18,8 +18,14 @@ import {
   readPending,
   startNowpaymentsCheckout,
   syncPendingPaymentFromProvider,
+  upsertPending,
 } from "./lib/crypto-checkout.mjs";
-import { isPaidStatus, nowpaymentsConfigured, verifyIpnSignature } from "./lib/nowpayments.mjs";
+import {
+  isAdminPayableStatus,
+  isPaidStatus,
+  nowpaymentsConfigured,
+  verifyIpnSignature,
+} from "./lib/nowpayments.mjs";
 import {
   buildOrderFromPending,
   enrichOrderWithPendingCrypto,
@@ -980,30 +986,43 @@ app.post("/api/admin/crypto/confirm", async (req, res) => {
   }
 
   let p = sync.pending;
+  const st = sync.remote_status || p.payment_status || "unknown";
+  const payable = sync.paid || sync.admin_payable;
+
   if (p.job_id) {
-    persistPendingCheckoutOrder(p, { status: "queued", job_id: p.job_id });
+    persistPendingCheckoutOrder(p, { status: "queued", job_id: p.job_id, crypto_payment_status: st });
     res.json({
       ok: true,
       outcome: "already_placed",
-      message: `Already placed — Woolix job ${p.job_id}`,
+      message: payable
+        ? `Queued = order is with the restaurant (Woolix job ${p.job_id}). Crypto marked OK (${st}).`
+        : `Order already queued (job ${p.job_id}). NOWPayments status: ${st} — not enough to auto-place, but job exists.`,
       job_id: p.job_id,
-      payment_status: sync.remote_status || p.payment_status || "",
+      payment_status: st,
       checkout_id: checkoutId,
     });
     return;
   }
 
-  if (!sync.paid) {
-    const st = sync.remote_status || p.payment_status || "unknown";
+  if (!payable) {
     const hint = sync.fetch_error ? ` (${sync.fetch_error})` : "";
     res.status(422).json({
       ok: false,
       outcome: "awaiting_payment",
-      message: `Payment not confirmed yet — NOWPayments status: ${st}${hint}`,
+      message: `Payment not ready — NOWPayments status: ${st}${hint}`,
       payment_status: st,
       checkout_id: checkoutId,
     });
     return;
+  }
+
+  if (!isPaidStatus(p.payment_status) && isAdminPayableStatus(st)) {
+    p = {
+      ...p,
+      status: "paid",
+      payment_status: st,
+    };
+    upsertPending(DATA_DIR, p);
   }
 
   try {
