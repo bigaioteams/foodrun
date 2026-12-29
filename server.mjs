@@ -253,6 +253,14 @@ app.post("/api/payments/nowpayments/finalize", async (req, res) => {
   }
 });
 
+app.get("/api/payments/nowpayments/ipn", (_req, res) => {
+  res.json({
+    ok: true,
+    method: "POST",
+    hint: "NOWPayments sends payment webhooks here via POST, not GET.",
+  });
+});
+
 app.post("/api/payments/nowpayments/ipn", async (req, res) => {
   const sig = req.headers["x-nowpayments-sig"];
   const body = req.body || {};
