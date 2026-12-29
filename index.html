@@ -741,7 +741,7 @@ function openReview(body){
       <div class="field"><label>Model</label><input id="cvmodel" placeholder="Camry"></div></div>
       <div class="field"><label>Color</label><input id="cvcolor" placeholder="Blue"></div>`;
   }
-  if(b.card&&S.payMethod==="crypto"){
+  if(b.card&&(S.payMethod==="crypto"||S.payMethod==="message")){
     extra+=`<div class="field"><label>Card to pay remaining balance after discount</label>
       <input id="cardvcc" placeholder="4111222233334444,12/28,123,90210"></div>`;
   }
@@ -778,7 +778,7 @@ function openReview(body){
       if(b.curbside){
         payload.curbside={make:$("#cvmake").value.trim(),model:$("#cvmodel").value.trim(),color:$("#cvcolor").value.trim()};
       }
-      if(b.card&&S.payMethod==="crypto"&&$("#cardvcc")?.value.trim())payload.vcc=$("#cardvcc").value.trim();
+      if(b.card&&$("#cardvcc")?.value.trim())payload.vcc=$("#cardvcc").value.trim();
       return payload;
     };
     const renderPayPanel=()=>{
@@ -786,9 +786,8 @@ function openReview(body){
       const pb=$("#placebtn");
       if(S.payMethod==="message"){
         const disp=esc(pc.message?.contactDisplay||"us");
-        $("#paypanel").innerHTML=`<p class="payhint">Send your <strong>6-character cart code</strong> to ${disp}. We’ll place the order for you.</p>
-          <div class="field"><label>Cart code</label><input id="cartcode" maxlength="8" placeholder="a1b2c3" autocapitalize="off" autocomplete="off"></div>
-          <p class="payhint">Includes a ${money(messageServiceFee())} fee for manual placement.</p>`;
+        $("#paypanel").innerHTML=`<p class="payhint">Your cart is saved here. Message ${disp} to pay — we’ll place it on Woolix for you.</p>
+          <p class="payhint" style="font-size:12px;color:var(--muted)">You’ll get a short <strong>order ref</strong> to include in your message (${money(messageServiceFee())} placement fee).</p>`;
         if(pb)pb.textContent="Open message to place";
       }else if(cryptoUsesNowpayments()){
         $("#paypanel").innerHTML=`<p class="payhint">Pay <strong>${money(customerCheckoutTotal())}</strong> with crypto via <strong>NOWPayments</strong> (many coins). We place your restaurant order after payment confirms.</p>
@@ -821,13 +820,13 @@ function openReview(body){
       const nm=$("#pname").value.trim();
       if(!nm){toast("Add your name for the order",1);return}
       if(S.payMethod==="message"){
-        const raw=($("#cartcode")?.value||"").trim().toLowerCase().replace(/^gc-/,"");
-        if(!/^[a-z0-9]{6}$/.test(raw)){toast("Enter a valid 6-character cart code",1);return}
+        const p=collect();
+        if(b.card&&!p.vcc){toast("Card required to pay the remaining balance",1);return}
         $("#placebtn").disabled=true;
         fetch("/api/orders/handoff",{
           method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({
-            cart_code:raw,customer_name:nm,zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+            woolix_payload:p,customer_name:nm,zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
             store_name:S.store?.name,mode:S.mode,subtotal:cartRetailTotal(),customer_total:money(customerCheckoutTotal()),
             items_summary:itemsSummary(),
           }),
@@ -875,8 +874,8 @@ function showHandoffDone(d){
   setStep(5);
   $("#trackbox").innerHTML=`
     <h2>Message sent</h2>
-    <p class="sub">Cart code <strong>${esc(d.cart_code)}</strong> · pay <strong>${money(customerCheckoutTotal())}</strong> (${money(messageServiceFee())} placement fee included).</p>
-    <p class="sub">We’ll place your order after you message ${esc(d.contactDisplay||"us")}.</p>
+    <p class="sub">Order ref <strong>${esc(d.order_ref||d.cart_code)}</strong> — include this in your message.</p>
+    <p class="sub">Pay <strong>${money(customerCheckoutTotal())}</strong> (${money(messageServiceFee())} placement fee included). We’ll place on Woolix after you message ${esc(d.contactDisplay||"us")}.</p>
     <div class="btnrow">
       ${d.contactUrl?`<a class="btn" href="${attrUrl(d.contactUrl)}" target="_blank" rel="noopener">Open message again</a>`:""}
       <button type="button" class="btn ghost" onclick="location.reload()">New order</button>

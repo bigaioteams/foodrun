@@ -351,34 +351,58 @@ app.post("/api/orders/log", (req, res) => {
   res.json({ ok: true });
 });
 
+function newOrderRef() {
+  return randomUUID().replace(/-/g, "").slice(0, 6).toLowerCase();
+}
+
 app.post("/api/orders/handoff", (req, res) => {
   const body = req.body || {};
-  const code = String(body.cart_code || "")
+  const woolixPayload =
+    body.woolix_payload && typeof body.woolix_payload === "object" ? body.woolix_payload : null;
+  const legacyCode = String(body.cart_code || "")
     .trim()
     .toLowerCase()
     .replace(/^gc-/i, "");
-  if (!/^[a-z0-9]{6}$/.test(code)) {
-    res.status(400).json({ error: "Enter a valid 6-character cart code." });
+  let orderRef = "";
+  let woolixCartCode = "";
+  if (woolixPayload) {
+    orderRef = newOrderRef();
+  } else if (/^[a-z0-9]{6}$/.test(legacyCode)) {
+    woolixCartCode = legacyCode;
+  } else {
+    res.status(400).json({ error: "Invalid order — rebuild your cart and try again." });
     return;
   }
   const cfg = readStoreConfig();
   const fee = Number(cfg.payments?.messageFee ?? 1) || 1;
   const total = body.customer_total != null ? String(body.customer_total) : "";
   const name = String(body.customer_name || "").trim();
-  const text = [
-    "FoodRun — please place this cart",
-    `Cart code: ${code}`,
-    name ? `Name: ${name}` : "",
-    total ? `Total to collect: ${total} (includes $${fee.toFixed(2)} placement fee)` : `Placement fee: $${fee.toFixed(2)}`,
-    body.brand_name || body.brand ? `Restaurant: ${body.brand_name || body.brand}` : "",
-    body.store_name ? `Store: ${body.store_name}` : "",
-    body.mode ? `Mode: ${body.mode}` : "",
-    body.zip ? `ZIP: ${body.zip}` : "",
-    body.items_summary ? `Items: ${body.items_summary}` : "",
-    body.note ? `Note: ${body.note}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const text = woolixPayload
+    ? [
+        "FoodRun — please place this order",
+        `Order ref: ${orderRef}`,
+        name ? `Name: ${name}` : "",
+        total ? `Total to collect: ${total} (includes $${fee.toFixed(2)} placement fee)` : `Placement fee: $${fee.toFixed(2)}`,
+        body.brand_name || body.brand ? `Restaurant: ${body.brand_name || body.brand}` : "",
+        body.store_name ? `Store: ${body.store_name}` : "",
+        body.mode ? `Mode: ${body.mode}` : "",
+        body.zip ? `ZIP: ${body.zip}` : "",
+        body.items_summary ? `Items: ${body.items_summary}` : "",
+        body.note ? `Note: ${body.note}` : "",
+      ]
+    : [
+        "FoodRun — please place this cart",
+        `Woolix cart code: ${woolixCartCode}`,
+        name ? `Name: ${name}` : "",
+        total ? `Total to collect: ${total} (includes $${fee.toFixed(2)} placement fee)` : `Placement fee: $${fee.toFixed(2)}`,
+        body.brand_name || body.brand ? `Restaurant: ${body.brand_name || body.brand}` : "",
+        body.store_name ? `Store: ${body.store_name}` : "",
+        body.mode ? `Mode: ${body.mode}` : "",
+        body.zip ? `ZIP: ${body.zip}` : "",
+        body.items_summary ? `Items: ${body.items_summary}` : "",
+        body.note ? `Note: ${body.note}` : "",
+      ];
+  const textJoined = text.filter(Boolean).join("\n");
   const entry = {
     id: randomUUID(),
     logged_at: new Date().toISOString(),
@@ -390,12 +414,13 @@ app.post("/api/orders/handoff", (req, res) => {
     store_name: body.store_name || "",
     mode: body.mode || "",
     customer_name: name,
-    order_ref: "",
+    order_ref: orderRef || woolixCartCode,
     total,
     subtotal: body.subtotal ?? "",
     items_summary: body.items_summary || "",
     payment_method: "message",
-    cart_code: code,
+    cart_code: woolixCartCode,
+    woolix_payload: woolixPayload,
     service_fee: fee,
     customer_total: total,
     error: "",
@@ -403,16 +428,50 @@ app.post("/api/orders/handoff", (req, res) => {
   const list = readOrders();
   list.unshift(entry);
   writeOrders(list);
-  const contactUrl = buildContactLink(cfg.payments?.message?.contactUrl, text);
+  const contactUrl = buildContactLink(cfg.payments?.message?.contactUrl, textJoined);
   res.json({
     ok: true,
     id: entry.id,
-    cart_code: code,
+    order_ref: entry.order_ref,
+    cart_code: woolixCartCode,
     contactUrl,
     contactDisplay: cfg.payments?.message?.contactDisplay || "Message us",
-    messageText: text,
+    messageText: textJoined,
     service_fee: fee,
   });
+});
+
+app.post("/api/admin/orders/:orderId/place", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const list = readOrders();
+  const ix = list.findIndex((o) => o.id === req.params.orderId);
+  if (ix < 0) {
+    res.status(404).json({ error: "Order not found" });
+    return;
+  }
+  const o = list[ix];
+  if (!o.woolix_payload || typeof o.woolix_payload !== "object") {
+    res.status(400).json({ error: "This order has no saved cart — use the Woolix cart code manually." });
+    return;
+  }
+  try {
+    const placed = await placeWoolixOrder(o.woolix_payload);
+    list[ix] = {
+      ...o,
+      status: "queued",
+      job_id: placed.job_id,
+      woolix_payload: undefined,
+    };
+    writeOrders(list);
+    res.json({ ok: true, job_id: placed.job_id });
+  } catch (e) {
+    list[ix] = { ...o, error: e.message || "Place failed" };
+    writeOrders(list);
+    res.status(502).json({ error: e.message || "Woolix order failed" });
+  }
 });
 
 /* ——— Admin API ——— */

@@ -176,7 +176,7 @@ async function loadStats(){
 
 function orderTable(rows){
   return `<table class="admin-table"><thead><tr>
-    <th>When</th><th>Status</th><th>Credits</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Code</th>
+    <th>When</th><th>Status</th><th>Credits</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Ref</th><th></th>
   </tr></thead><tbody>${rows.map(o=>{
     const st=o.status;
     const badge=st==="confirmed"?"ok":st==="pending_handoff"?"fail":"fail";
@@ -188,9 +188,26 @@ function orderTable(rows){
     <td>${esc(o.customer_total||o.total||"—")}</td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
     <td>${esc(o.payment_method||"—")}${o.service_fee?`<br><span style="font-size:11px">+${moneyNum(o.service_fee)} fee</span>`:""}</td>
-    <td>${esc(o.cart_code||o.order_ref||o.job_id?.slice(0,8)||"—")}</td>
+    <td>${esc(o.order_ref||o.cart_code||o.job_id?.slice(0,8)||"—")}</td>
+    <td>${st==="pending_handoff"&&o.woolix_payload?`<button type="button" class="btn ghost wxplace" data-oid="${esc(o.id)}" style="font-size:12px;padding:6px 10px">Place on Woolix</button>`:""}</td>
   </tr>`;}).join("")}</tbody></table>`;
 }
+async function placeWoolixFromAdmin(btn){
+  const id=btn.dataset.oid;if(!id)return;
+  btn.disabled=true;btn.textContent="Placing…";
+  try{
+    const r=await fetch("/api/admin/orders/"+encodeURIComponent(id)+"/place",{
+      method:"POST",headers:hdr(),
+    });
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||"Place failed");
+    toast("Woolix job "+(d.job_id||"started"));
+    await loadStats();await loadOrders();
+  }catch(e){toast(e.message,1);btn.disabled=false;btn.textContent="Place on Woolix";}
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest(".wxplace");if(b)placeWoolixFromAdmin(b);
+});
 function moneyNum(n){const x=Number(n);return Number.isFinite(x)?"$"+x.toFixed(2):String(n??"")}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
