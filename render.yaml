@@ -10,8 +10,7 @@ services:
     healthCheckPath: /api/health
     disk:
       name: foodrun-data
-      # Must match FOODRUN_DATA_DIR (Dashboard overrides here are easy to get wrong).
-      mountPath: /opt/render/project/src/data
+      mountPath: /var/data
       sizeGB: 1
     envVars:
       - key: NODE_VERSION
@@ -19,7 +18,7 @@ services:
       - key: AUTO_SYNC_BRANDS
         value: "1"
       - key: FOODRUN_DATA_DIR
-        value: /opt/render/project/src/data
+        value: /var/data
       - key: FOODRUN_API_KEY
         sync: false
       - key: FOODRUN_ADMIN_PASS

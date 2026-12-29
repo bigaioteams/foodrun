@@ -43,7 +43,12 @@ import {
 } from "./lib/users.mjs";
 import { summarizeWoolixFromOrders } from "./lib/woolix-summary.mjs";
 import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
-import { tryEnsurePersistentDataDir, persistenceStatus } from "./lib/persistent-data.mjs";
+import {
+  detectRenderDiskMount,
+  migrateLegacyDataFiles,
+  tryEnsurePersistentDataDir,
+  persistenceStatus,
+} from "./lib/persistent-data.mjs";
 import { backupFileIfExists, safeCustomerAccountsPatch } from "./lib/data-guard.mjs";
 import { recoverUsersFromAlternateDirs } from "./lib/data-recovery.mjs";
 import { readWoolixSnapshot, writeWoolixSnapshot } from "./lib/woolix-snapshot.mjs";
@@ -68,18 +73,40 @@ loadEnvFile();
 const LEGACY_DATA_DIR = path.join(__dirname, "data");
 
 function resolveDataDir() {
+  const legacyResolved = path.resolve(LEGACY_DATA_DIR);
+  const onRender = !!(process.env.RENDER || process.env.RENDER_SERVICE_ID);
+  const renderDisk = onRender ? detectRenderDiskMount() : null;
   const requested = process.env.FOODRUN_DATA_DIR
     ? path.resolve(process.env.FOODRUN_DATA_DIR)
-    : LEGACY_DATA_DIR;
-  const legacyResolved = path.resolve(LEGACY_DATA_DIR);
-  const requestedResolved = path.resolve(requested);
-  if (requestedResolved === legacyResolved) {
+    : legacyResolved;
+
+  if (renderDisk) {
+    const disk = path.resolve(renderDisk);
+    if (requested !== disk) {
+      console.warn(
+        `FoodRun: FOODRUN_DATA_DIR is ${process.env.FOODRUN_DATA_DIR || "(repo ./data)"} but your Render disk is ${disk}. Using ${disk} for users/orders/config.`
+      );
+    }
+    const attempt = tryEnsurePersistentDataDir(disk, { legacyDir: legacyResolved });
+    if (!attempt.ok) {
+      console.error("FATAL: Render disk not writable:", attempt.error?.message);
+      process.exit(1);
+    }
+    for (const src of new Set([legacyResolved, requested])) {
+      if (src !== disk) {
+        const { migrated } = migrateLegacyDataFiles(disk, src);
+        if (migrated.length) console.log(`Copied into disk from ${src}: ${migrated.join(", ")}`);
+      }
+    }
+    return disk;
+  }
+
+  if (requested === legacyResolved) {
     tryEnsurePersistentDataDir(LEGACY_DATA_DIR);
     return LEGACY_DATA_DIR;
   }
   const attempt = tryEnsurePersistentDataDir(requested, { legacyDir: LEGACY_DATA_DIR });
   if (attempt.ok) return requested;
-  const onRender = !!(process.env.RENDER || process.env.RENDER_SERVICE_ID);
   const msg =
     `FOODRUN_DATA_DIR ${requested} not writable (${attempt.error?.message}). ` +
     "Add a Render disk at that mount path.";
@@ -102,12 +129,12 @@ const ADMIN_PASS = process.env.FOODRUN_ADMIN_PASS || "admin123";
 const PUBLIC_ORIGIN = (process.env.FOODRUN_PUBLIC_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
 
 const _persist = persistenceStatus(DATA_DIR);
-if (!_persist.ok && _persist.onRender) {
-  console.warn(
-    "FoodRun: customer accounts, orders, and admin settings RESET on every deploy until you set FOODRUN_DATA_DIR on a Render persistent disk. See DEPLOY.md"
-  );
-} else if (_persist.ok) {
-  console.log(`FoodRun persistent data: ${_persist.dataDir}`);
+if (_persist.ok) {
+  console.log(`FoodRun persistent data: ${_persist.dataDir}${_persist.diskMount ? ` (disk mount)` : ""}`);
+} else if (_persist.onRender) {
+  console.error("FoodRun persistence MISCONFIGURED:", _persist.hint);
+  if (_persist.mode === "misconfigured_render") process.exit(1);
+  console.warn("FoodRun: data will RESET on every deploy until disk + FOODRUN_DATA_DIR match. See DEPLOY.md");
 }
 const USERS_FILE = path.join(DATA_DIR, "users.json");
 function defaultPayments() {
