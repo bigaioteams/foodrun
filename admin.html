@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <title>FoodRun Admin</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -35,6 +36,10 @@
   </div>
 
   <section id="tab-overview">
+    <p class="admin-panel" style="margin:0 0 12px;padding:12px 16px;font-size:14px">
+      <strong id="usercountline">Customer accounts: —</strong>
+      <button type="button" class="btn ghost" id="gotousers" style="font-size:12px;padding:4px 10px;margin-left:8px">Manage users</button>
+    </p>
     <div class="admin-stat-grid" id="stats"></div>
     <div class="admin-panel" style="margin-top:16px"><h3 style="margin:0 0 12px">Recent orders</h3><div id="recent"></div></div>
   </section>
@@ -150,8 +155,9 @@ $("#logout").onclick=()=>{sessionStorage.removeItem("fr_admin_pass");location.re
 $("#tabs").onclick=e=>{
   const b=e.target.closest("button[data-tab]");if(!b)return;
   document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));
-  ["overview","orders","users","restaurants","settings"].forEach(t=>{
-    $("#tab-"+t).classList.toggle("hidden",b.dataset.tab!==t);
+  document.querySelectorAll("section[id^='tab-']").forEach(sec=>{
+    const id=sec.id.replace(/^tab-/,"");
+    sec.classList.toggle("hidden",id!==b.dataset.tab);
   });
   if(b.dataset.tab==="orders")loadOrders();
   if(b.dataset.tab==="users")loadUsers();
@@ -180,8 +186,11 @@ $("#syncbr").onclick=async()=>{
 
 function fmtDt(s){if(!s)return"—";try{return new Date(s).toLocaleString()}catch{return s}}
 
+$("#gotousers").onclick=()=>$("#tabs button[data-tab='users']")?.click();
+
 async function loadStats(){
   const s=await api("/api/admin/stats");
+  const uc=$("#usercountline");if(uc)uc.textContent="Customer accounts: "+(s.user_count??0);
   $("#stats").innerHTML=`
     <div class="admin-stat"><span>Total orders</span><b>${s.total_orders}</b></div>
     <div class="admin-stat"><span>Confirmed</span><b>${s.total_confirmed}</b></div>
@@ -291,6 +300,7 @@ async function boot(){
     $("#manualcrypto").style.display=$("#pcryptomode").value==="manual"?"block":"none";
     $("#pcryptomode").onchange=()=>{$("#manualcrypto").style.display=$("#pcryptomode").value==="manual"?"block":"none";};
     await loadStats();
+    await loadUsers();
     await loadBrandAdmin();
   }catch(e){toast(e.message);sessionStorage.removeItem("fr_admin_pass")}
 }

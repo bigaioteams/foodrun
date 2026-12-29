@@ -574,12 +574,14 @@ app.get("/api/admin/stats", (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const todayList = list.filter((o) => o.logged_at?.startsWith(today));
   const confirmed = list.filter((o) => o.status === "confirmed");
+  const users = listUsers(DATA_DIR, { limit: 10_000 });
   res.json({
     total_orders: list.length,
     total_confirmed: confirmed.length,
     today_orders: todayList.length,
     today_confirmed: todayList.filter((o) => o.status === "confirmed").length,
     failed: list.filter((o) => o.status === "failed").length,
+    user_count: users.length,
   });
 });
 
@@ -613,7 +615,8 @@ app.use(
   express.static(__dirname, {
     index: "index.html",
     setHeaders(res, filePath) {
-      if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache");
+      if (filePath.endsWith(".html") || filePath.endsWith("admin.html"))
+        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       else if (/\.(css|svg|ico|woff2?)$/i.test(filePath))
         res.setHeader("Cache-Control", "public, max-age=86400");
     },
