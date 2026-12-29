@@ -30,7 +30,9 @@ import {
   hydrateUsersFromConfig,
   listUsers,
   publicUser,
+  adminUserDetail,
 } from "./lib/users.mjs";
+import { summarizeWoolixFromOrders } from "./lib/woolix-summary.mjs";
 import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
 import { tryEnsurePersistentDataDir, persistenceStatus } from "./lib/persistent-data.mjs";
 
@@ -653,6 +655,27 @@ app.get("/api/admin/users", (req, res) => {
   res.json({ users: listUsers(DATA_DIR, { q, limit: 200 }) });
 });
 
+app.get("/api/admin/users/:userId", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const detail = adminUserDetail(DATA_DIR, req.params.userId);
+  if (!detail) {
+    res.status(404).json({ error: "User not found." });
+    return;
+  }
+  res.json({ user: detail });
+});
+
+app.get("/api/admin/woolix", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  res.json({ woolix: summarizeWoolixFromOrders(readOrders()) });
+});
+
 app.post("/api/admin/users/:userId/balance", (req, res) => {
   if (!adminOk(req)) {
     res.status(401).json({ error: "Unauthorized" });
@@ -703,6 +726,7 @@ app.get("/api/admin/stats", (req, res) => {
     today_confirmed: todayList.filter((o) => o.status === "confirmed").length,
     failed: list.filter((o) => o.status === "failed").length,
     user_count: users.length,
+    woolix: summarizeWoolixFromOrders(list),
   });
 });
 

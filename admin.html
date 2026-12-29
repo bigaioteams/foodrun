@@ -61,21 +61,20 @@
   </section>
 
   <section id="tab-users" class="hidden">
-    <div class="admin-panel">
-      <h3 style="margin:0 0 12px">Customer accounts</h3>
-      <p style="color:var(--dim);font-size:14px;margin:0 0 12px">Customers register on the storefront. Add balance here so they can pay at checkout.</p>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-        <input id="userq" placeholder="Search email" style="flex:1;min-width:180px;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:inherit">
-        <button type="button" class="btn ghost" id="userref">Search</button>
+    <div id="woolixstrip" class="admin-woolix-banner"></div>
+    <div class="admin-split">
+      <div class="admin-panel">
+        <h3 style="margin:0 0 8px">Customer accounts</h3>
+        <p style="color:var(--dim);font-size:13px;margin:0 0 12px">Search by name or email, click a row, then add balance on the right.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+          <input id="userq" placeholder="Search name or email…" style="flex:1;min-width:180px;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:inherit">
+          <button type="button" class="btn ghost" id="userref">Refresh</button>
+        </div>
+        <div id="userlist" style="overflow:auto"></div>
       </div>
-      <div id="userlist" style="overflow:auto"></div>
-    </div>
-    <div class="admin-panel" style="margin-top:16px">
-      <h3 style="margin:0 0 12px">Add balance</h3>
-      <div class="field"><label>User email</label><input id="bcreditemail" placeholder="customer@example.com"></div>
-      <div class="field"><label>Amount ($)</label><input type="number" id="bcreditamt" step="0.01" placeholder="25.00"></div>
-      <div class="field"><label>Note (optional)</label><input id="bcreditnote" placeholder="Top-up"></div>
-      <button type="button" class="btn" id="bcreditsave">Apply credit</button>
+      <div class="admin-user-card" id="usercard">
+        <p style="color:var(--dim);font-size:13px;margin:0">Select a customer from the list</p>
+      </div>
     </div>
   </section>
 
@@ -163,7 +162,7 @@ $("#tabs").onclick=e=>{
     sec.classList.toggle("hidden",id!==b.dataset.tab);
   });
   if(b.dataset.tab==="orders")loadOrders();
-  if(b.dataset.tab==="users")loadUsers();
+  if(b.dataset.tab==="users"){loadUsers();if(!selectedUserId)loadStats();}
   if(b.dataset.tab==="restaurants")loadBrandAdmin();
 };
 
@@ -199,69 +198,154 @@ async function loadStats(){
   }catch{}
   const s=await api("/api/admin/stats");
   const uc=$("#usercountline");if(uc)uc.textContent="Customer accounts: "+(s.user_count??0);
+  const w=s.woolix||{};
   $("#stats").innerHTML=`
     <div class="admin-stat"><span>Total orders</span><b>${s.total_orders}</b></div>
     <div class="admin-stat"><span>Confirmed</span><b>${s.total_confirmed}</b></div>
     <div class="admin-stat"><span>Today</span><b>${s.today_orders}</b></div>
-    <div class="admin-stat"><span>Failed</span><b>${s.failed}</b></div>`;
+    <div class="admin-stat"><span>Failed</span><b>${s.failed}</b></div>
+    <div class="admin-stat"><span>Woolix credits left</span><b>${w.credits_remaining!=null?esc(w.credits_remaining):"—"}</b></div>
+    <div class="admin-stat"><span>Your Woolix spend</span><b>${moneyNum(w.total_woolix_usd)}</b></div>`;
+  renderWoolixStrip(w);
   const {orders}=await api("/api/admin/orders?limit=8");
   if(!orders.length)$("#recent").innerHTML="<p style='color:var(--dim)'>No orders yet.</p>";
   else $("#recent").innerHTML=orderTable(orders);
 }
 
+function woolixOrderCost(o){
+  const used=Number(o.credits_used);
+  if(!Number.isFinite(used)||used<=0)return null;
+  const rate=0.25;
+  return Math.round(used*rate*100)/100;
+}
+function userLabel(u){
+  const nm=(u.name||"").trim();
+  if(nm&&nm.toLowerCase()!==u.email.toLowerCase())return nm;
+  return u.email.split("@")[0];
+}
 function orderTable(rows){
   return `<table class="admin-table"><thead><tr>
-    <th>When</th><th>Status</th><th>Credits</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th>
+    <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th>
   </tr></thead><tbody>${rows.map(o=>{
     const st=o.status;
     const badge=st==="confirmed"?"ok":st==="queued"?"":"fail";
+    const cost=woolixOrderCost(o);
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(st)}</span></td>
-    <td><strong>${esc(o.credits_used??"—")}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">bal ${esc(o.credits_remaining)}</span>`:""}</td>
+    <td><strong>${esc(o.credits_used??"—")}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
+    <td>${cost!=null?"<strong>"+moneyNum(cost)+"</strong><br><span style=\"font-size:11px;color:var(--dim)\">"+esc(o.credits_used)+" cr × $0.25</span>":"—"}</td>
     <td>${esc(o.api_subtotal||o.subtotal||"—")}</td>
     <td>${esc(o.customer_total||o.total||"—")}</td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
-    <td>${esc(o.payment_method||"—")}${o.service_fee?`<br><span style="font-size:11px">+${moneyNum(o.service_fee)} fee</span>`:""}</td>
+    <td>${esc(o.payment_method||"—")}</td>
     <td>${esc(o.user_email||o.customer_name||"—")}</td>
   </tr>`;}).join("")}</tbody></table>`;
 }
+function renderWoolixStrip(w){
+  const el=$("#woolixstrip");
+  if(!el)return;
+  if(!w||w.credits_remaining==null&&!w.total_credits_used){
+    el.innerHTML="";
+    el.classList.add("hidden");
+    return;
+  }
+  el.classList.remove("hidden");
+  el.innerHTML=`
+    <div class="admin-stat"><span>Woolix credits (est.)</span><b>${w.credits_remaining!=null?w.credits_remaining:"—"}</b>
+      <div class="hint">${w.credits_remaining_note||""}</div></div>
+    <div class="admin-stat"><span>Credits used (all time)</span><b>${w.total_credits_used??0}</b></div>
+    <div class="admin-stat"><span>Your Woolix cost</span><b>${moneyNum(w.total_woolix_usd)}</b>
+      <div class="hint">@ $${w.credit_usd_rate||0.25}/credit</div></div>
+    <div class="admin-stat"><span>Today (credits)</span><b>${w.credits_used_today??0}</b>
+      <div class="hint">${moneyNum(w.today_woolix_usd)} today</div></div>`;
+}
+let selectedUserId=null;
 function userTable(rows){
-  if(!rows.length)return "<p style='color:var(--dim)'>No users yet. Accounts appear after signup on the live site. If customers registered before the latest deploy, ask them to sign up once more (Render free tier can wipe local files on redeploy).</p>";
-  return `<table class="admin-table"><thead><tr><th>Email</th><th>Name</th><th>Balance</th><th>Joined</th></tr></thead><tbody>${
-    rows.map(u=>`<tr>
-      <td>${esc(u.email)}</td><td>${esc(u.name||"—")}</td><td><strong>${moneyNum(u.balance)}</strong></td>
-      <td>${fmtDt(u.created_at)}</td></tr>`).join("")
+  if(!rows.length)return "<p style='color:var(--dim)'>No users yet — customers must register on the storefront first.</p>";
+  return `<table class="admin-table"><thead><tr><th>Customer</th><th>Email</th><th>Balance</th><th>Joined</th></tr></thead><tbody>${
+    rows.map(u=>{
+      const on=u.id===selectedUserId?" on":"";
+      return `<tr class="row-select${on}" data-uid="${esc(u.id)}">
+      <td><strong>${esc(userLabel(u))}</strong></td>
+      <td>${esc(u.email)}</td><td><strong>${moneyNum(u.balance)}</strong></td>
+      <td>${fmtDt(u.created_at)}</td></tr>`;
+    }).join("")
   }</tbody></table>`;
+}
+function bindUserRows(){
+  $("#userlist")?.querySelectorAll("tr[data-uid]").forEach(tr=>{
+    tr.onclick=()=>selectUser(tr.dataset.uid);
+  });
+}
+async function selectUser(id){
+  selectedUserId=id;
+  bindUserRows();
+  const card=$("#usercard");
+  if(!card)return;
+  card.innerHTML='<p class="sub">Loading…</p>';
+  try{
+    const {user}=await api("/api/admin/users/"+encodeURIComponent(id));
+    const led=(user.ledger||[]).map(e=>{
+      const sign=e.delta>=0?"+":"";
+      return `<div class="led"><span>${fmtDt(e.at)} · ${esc(e.note||e.by)}</span><span class="${e.delta>=0?"good":""}">${sign}${moneyNum(e.delta)}</span></div>`;
+    }).join("")||'<p style="color:var(--dim);font-size:12px">No balance changes yet.</p>';
+    card.innerHTML=`
+      <h4>${esc(userLabel(user))}</h4>
+      <div class="meta">${esc(user.email)}</div>
+      <div style="font-size:11px;color:var(--muted);text-transform:uppercase;font-weight:700">Store balance</div>
+      <div class="admin-balance-big">${moneyNum(user.balance)}</div>
+      <div class="admin-chip-row">
+        ${[10,25,50,100].map(a=>`<button type="button" data-amt="${a}">+$${a}</button>`).join("")}
+      </div>
+      <div class="field" style="margin-top:8px"><label>Custom amount ($)</label>
+        <input type="number" id="bcreditamt" step="0.01" placeholder="25.00"></div>
+      <div class="field"><label>Note</label><input id="bcreditnote" placeholder="Top-up"></div>
+      <button type="button" class="btn" id="bcreditsave" style="width:100%">Apply to balance</button>
+      <div class="admin-ledger">${led}</div>`;
+    card.querySelectorAll("[data-amt]").forEach(b=>b.onclick=()=>{
+      $("#bcreditamt").value=b.dataset.amt;
+    });
+    $("#bcreditsave").onclick=()=>applyCredit(user.id);
+  }catch(e){card.innerHTML=`<p style="color:var(--warn)">${esc(e.message)}</p>`;}
+}
+async function applyCredit(userId){
+  const amount=Number($("#bcreditamt")?.value);
+  const note=$("#bcreditnote")?.value.trim()||"Admin top-up";
+  if(!Number.isFinite(amount)||amount===0){toast("Enter an amount");return}
+  try{
+    await api("/api/admin/users/"+encodeURIComponent(userId)+"/balance",{
+      method:"POST",body:JSON.stringify({amount,note}),
+    });
+    toast(amount>0?`Added ${moneyNum(amount)}`:`Deducted ${moneyNum(-amount)}`);
+    await loadUsers();
+    selectUser(userId);
+    loadStats();
+  }catch(e){toast(e.message)}
 }
 async function loadUsers(){
   const q=$("#userq")?.value.trim()||"";
   try{
     const {users}=await api("/api/admin/users?q="+encodeURIComponent(q));
     $("#userlist").innerHTML=userTable(users||[]);
+    bindUserRows();
+    if(!users?.length){
+      selectedUserId=null;
+      $("#usercard").innerHTML='<p style="color:var(--dim);font-size:13px;margin:0">No customers yet.</p>';
+    }else if(!selectedUserId||!users.find(u=>u.id===selectedUserId)){
+      selectedUserId=users[0].id;
+      await selectUser(selectedUserId);
+    }else{
+      await selectUser(selectedUserId);
+    }
+    const w=await api("/api/admin/woolix").catch(()=>null);
+    if(w?.woolix)renderWoolixStrip(w.woolix);
   }catch(e){
     $("#userlist").innerHTML=`<p style='color:var(--dim)'>${esc(e.message)}</p>`;
   }
 }
 $("#userref").onclick=loadUsers;
 $("#userq").addEventListener("keydown",e=>{if(e.key==="Enter")loadUsers()});
-$("#bcreditsave").onclick=async()=>{
-  const email=$("#bcreditemail").value.trim().toLowerCase();
-  const amount=Number($("#bcreditamt").value);
-  const note=$("#bcreditnote").value.trim()||"Admin credit";
-  if(!email){toast("Enter user email");return}
-  try{
-    const {users}=await api("/api/admin/users?q="+encodeURIComponent(email));
-    const u=users.find(x=>x.email===email);
-    if(!u)throw new Error("User not found — they must register on the site first");
-    await api("/api/admin/users/"+encodeURIComponent(u.id)+"/balance",{
-      method:"POST",body:JSON.stringify({amount,note}),
-    });
-    toast("Balance updated for "+email);
-    $("#bcreditemail").value="";$("#bcreditamt").value="";
-    loadUsers();
-  }catch(e){toast(e.message)}
-};
 function moneyNum(n){const x=Number(n);return Number.isFinite(x)?"$"+x.toFixed(2):String(n??"")}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 

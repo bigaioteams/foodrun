@@ -480,6 +480,24 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 .admin-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .admin-table th, .admin-table td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); }
 .admin-table th { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; }
+.admin-table tr.row-select { cursor: pointer; }
+.admin-table tr.row-select:hover td { background: var(--panel2); }
+.admin-table tr.row-select.on td { background: rgba(255, 122, 69, 0.12); }
+.admin-split { display: grid; grid-template-columns: 1fr minmax(280px, 340px); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .admin-split { grid-template-columns: 1fr; } }
+.admin-user-card { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: var(--bg-soft); position: sticky; top: 12px; }
+.admin-user-card h4 { margin: 0 0 4px; font-size: 1.1rem; }
+.admin-user-card .meta { font-size: 12px; color: var(--dim); margin-bottom: 12px; word-break: break-all; }
+.admin-balance-big { font-size: 1.75rem; font-weight: 800; color: var(--good); margin: 8px 0 14px; letter-spacing: -0.03em; }
+.admin-chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.admin-chip-row button { font-size: 12px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel2); color: inherit; cursor: pointer; font-weight: 600; }
+.admin-chip-row button:hover { border-color: var(--accent); color: var(--accent); }
+.admin-ledger { font-size: 12px; max-height: 200px; overflow: auto; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+.admin-ledger .led { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.admin-ledger .good, .admin-user-card .good { color: var(--good); font-weight: 700; }
+.admin-woolix-banner { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.admin-woolix-banner .admin-stat b { font-size: 1.35rem; }
+.admin-woolix-banner .hint { font-size: 11px; color: var(--dim); margin-top: 4px; line-height: 1.35; }
 .badge { font-size: 10px; font-weight: 700; padding: 4px 8px; border-radius: 6px; }
 .badge.ok { background: rgba(61, 214, 140, 0.12); color: var(--good); }
 .badge.fail { background: rgba(248, 113, 113, 0.12); color: var(--bad); }
