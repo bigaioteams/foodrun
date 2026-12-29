@@ -9,7 +9,13 @@ import { fileURLToPath } from "url";
 import { randomUUID } from "crypto";
 import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-sync.mjs";
 import { isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
-import { finalizeCheckout, markPendingFromIpn, startNowpaymentsCheckout } from "./lib/crypto-checkout.mjs";
+import {
+  cryptoRefundSnapshot,
+  finalizeCheckout,
+  findPendingByJobId,
+  markPendingFromIpn,
+  startNowpaymentsCheckout,
+} from "./lib/crypto-checkout.mjs";
 import { nowpaymentsConfigured, verifyIpnSignature } from "./lib/nowpayments.mjs";
 import { getZipAvailability } from "./lib/zip-availability.mjs";
 import {
@@ -473,6 +479,30 @@ app.post("/api/payments/nowpayments/checkout", async (req, res) => {
   }
 });
 
+/** Public lookup so customer can recover refund IDs after refresh (job_id is unguessable). */
+app.get("/api/payments/refund-info", (req, res) => {
+  const jobId = String(req.query.job_id || "").trim();
+  if (!jobId) {
+    res.status(400).json({ error: "job_id required" });
+    return;
+  }
+  const pending = findPendingByJobId(DATA_DIR, jobId);
+  if (!pending) {
+    res.status(404).json({ error: "No payment record for this order." });
+    return;
+  }
+  const snap = cryptoRefundSnapshot(pending);
+  const meta = pending.meta && typeof pending.meta === "object" ? pending.meta : {};
+  res.json({
+    job_id: pending.job_id || jobId,
+    ...snap,
+    customer_total: meta.customer_total || "",
+    brand_name: meta.brand_name || meta.brand || "",
+    store_name: meta.store_name || "",
+    customer_name: meta.customer_name || "",
+  });
+});
+
 app.post("/api/payments/nowpayments/finalize", async (req, res) => {
   const checkoutId = String(req.body?.checkout_id || "").trim();
   if (!checkoutId) {
@@ -589,7 +619,19 @@ app.post("/api/orders/log", (req, res) => {
     customer_total: body.customer_total ?? "",
     user_id: body.user_id || "",
     user_email: body.user_email || "",
+    crypto_checkout_id: body.crypto_checkout_id || "",
+    crypto_amount_usd: body.crypto_amount_usd ?? null,
+    crypto_provider: body.crypto_provider || "",
+    nowpayments_payment_id: body.nowpayments_payment_id || "",
+    nowpayments_invoice_id: body.nowpayments_invoice_id || "",
   };
+  if (entry.job_id) {
+    const pending = findPendingByJobId(DATA_DIR, entry.job_id);
+    const snap = cryptoRefundSnapshot(pending);
+    if (snap) {
+      entry = { ...entry, ...snap, payment_method: entry.payment_method || "crypto" };
+    }
+  }
   let list = readOrders();
   const ix = list.findIndex((o) => o.job_id === entry.job_id);
   if (ix >= 0) list[ix] = mergeOrderPatch(list[ix], entry);

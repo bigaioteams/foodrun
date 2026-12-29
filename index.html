@@ -1055,7 +1055,16 @@ function openReview(body){
         }).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
           if(!ok)throw new Error(d.error||"Could not start crypto payment");
           if(!d.invoiceUrl)throw new Error("No payment link returned");
-          S.lastPayment={method:"crypto",total:customerCheckoutTotal(),fees:passThroughFees()};
+          S.lastPayment={
+            method:"crypto",provider:"nowpayments",
+            total:customerCheckoutTotal(),fees:passThroughFees(),
+            checkoutId:d.checkoutId||"",
+          };
+          try{
+            sessionStorage.setItem("fr_np_checkout",JSON.stringify({
+              checkoutId:d.checkoutId,total:customerCheckoutTotal(),provider:"nowpayments",
+            }));
+          }catch(_){}
           location.href=d.invoiceUrl;
         }).catch(e=>{$("#placebtn").disabled=false;$("#placebtn").textContent="Pay with crypto";toast(e.message,1)});
         return;
@@ -1064,7 +1073,13 @@ function openReview(body){
       if(addr&&!$("#cryptook")?.checked){toast("Confirm you sent crypto first",1);return}
       $("#placebtn").disabled=true;$("#placebtn").textContent="Placing…";
       api("/food/api/v1/orders",{method:"POST",body:p})
-        .then(d=>{S.lastPayment={method:"crypto",total:customerCheckoutTotal(),fees:passThroughFees()};closeSheet();startTrack(d.job_id);})
+        .then(d=>{
+          S.lastPayment={
+            method:"crypto",provider:"manual",
+            total:customerCheckoutTotal(),fees:passThroughFees(),job_id:d.job_id,
+          };
+          closeSheet();startTrack(d.job_id);
+        })
         .catch(e=>{$("#placebtn").disabled=false;$("#placebtn").textContent="Place order";toast(e.message+(e.code?" ("+e.code+")":""),1)});
     };
   });
@@ -1108,7 +1123,19 @@ function handleNpReturn(checkoutId){
       body:JSON.stringify({checkout_id:checkoutId}),
     }).then(r=>r.json().then(d=>({status:r.status,d}))).then(({status,d})=>{
       if(d.ok&&d.job_id){
-        S.lastPayment={method:"crypto",total:null,fees:null};
+        let stash=null;
+        try{stash=JSON.parse(sessionStorage.getItem("fr_np_checkout")||"null");}catch(_){}
+        S.lastPayment={
+          method:"crypto",provider:"nowpayments",
+          total:d.price_amount??stash?.total??null,
+          fees:passThroughFees(),
+          checkoutId:d.checkout_id||stash?.checkoutId||checkoutId,
+          invoiceId:d.invoice_id||"",
+          nowpaymentsPaymentId:d.nowpayments_payment_id||"",
+          job_id:d.job_id,
+        };
+        try{sessionStorage.setItem("fr_last_crypto",JSON.stringify(S.lastPayment));}catch(_){}
+        try{sessionStorage.removeItem("fr_np_checkout");}catch(_){}
         history.replaceState({},"",location.pathname);
         startTrack(d.job_id);
         return;
@@ -1197,11 +1224,61 @@ function reportJobStatus(status,d){
     return j;
   }).catch(()=>null);
 }
+function cryptoRefundCardHtml(lp,jobId){
+  if(!lp||lp.method!=="crypto")return "";
+  const job=jobId||S.job||lp.job_id||"";
+  const checkout=lp.checkoutId||lp.crypto_checkout_id||"";
+  const amt=lp.total??lp.crypto_amount_usd;
+  const npPay=lp.nowpaymentsPaymentId||lp.nowpayments_payment_id||"";
+  const npInv=lp.invoiceId||lp.nowpayments_invoice_id||"";
+  const prov=lp.provider||lp.crypto_provider||(cryptoUsesNowpayments()?"nowpayments":"manual");
+  const email=S.user?.email||"";
+  const rows=[
+    ["Status","Order failed — refund owed (crypto)"],
+    ["Refund reference",checkout||`(use Woolix job below)`],
+    ["Amount to refund",amt!=null?money(amt):(S.feeQuote?money(customerCheckoutTotal()):"—")],
+    ["Woolix job ID",job||"—"],
+    prov==="nowpayments"?["NOWPayments payment ID",npPay||"—"]:null,
+    prov==="nowpayments"?["NOWPayments invoice ID",npInv||"—"]:null,
+    prov==="manual"?["Payment type","Manual crypto (include your wallet tx in support email)"]:null,
+    ["Restaurant",S.brand?.name||"—"],
+    ["Store",S.store?.name||"—"],
+    email?["Account email",email]:null,
+    ["Time (UTC)",new Date().toISOString().replace("T"," ").slice(0,19)+" UTC"],
+  ].filter(Boolean);
+  return `<div class="refund-ref-card" id="refundrefcard">
+    <p class="refund-ref-title">Screenshot this for support</p>
+    <p class="payhint" style="margin:0 0 12px">Crypto was charged but the restaurant order did not complete. Send this screen to get a refund or wallet credit.</p>
+    <div class="refund-ref-grid">${rows.map(([k,v])=>`<div class="refund-ref-row"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("")}</div>
+    <button type="button" class="btn ghost copymini" id="copyrefund" style="margin-top:12px;width:100%">Copy refund details</button>
+  </div>`;
+}
+function bindCopyRefund(lp,jobId){
+  $("#copyrefund")?.addEventListener("click",()=>{
+    const job=jobId||S.job||"";
+    const text=[
+      "FoodRun failed crypto order",
+      `Refund ref: ${lp.checkoutId||lp.crypto_checkout_id||"n/a"}`,
+      `Amount: ${lp.total!=null?money(lp.total):"n/a"}`,
+      `Job: ${job}`,
+      lp.nowpaymentsPaymentId?`NOWPayments payment: ${lp.nowpaymentsPaymentId}`:"",
+      S.user?.email?`Email: ${S.user.email}`:"",
+    ].filter(Boolean).join("\n");
+    navigator.clipboard?.writeText(text).then(()=>toast("Copied")).catch(()=>toast("Could not copy",1));
+  });
+}
 function renderFailed(d){
   const err=d.error||d.message||"failed";
-  logOrder({job_id:S.job,status:"failed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
-    store_name:S.store?.name,mode:S.mode,error:err,payment_method:(S.lastPayment||{}).method||""});
   const lp=S.lastPayment||{};
+  logOrder({job_id:S.job,status:"failed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+    store_name:S.store?.name,mode:S.mode,error:err,payment_method:lp.method||"",
+    customer_total:lp.total!=null?money(lp.total):money(customerCheckoutTotal()),
+    user_id:S.user?.id||"",user_email:S.user?.email||"",
+    crypto_checkout_id:lp.checkoutId||"",
+    crypto_amount_usd:lp.total??customerCheckoutTotal(),
+    crypto_provider:lp.provider||"",
+    nowpayments_payment_id:lp.nowpaymentsPaymentId||"",
+    nowpayments_invoice_id:lp.invoiceId||""});
   const balLine=S.user?.balance!=null?`<p class="sub payhint good">FoodRun balance remaining: <strong>${money(S.user.balance)}</strong></p>`:"";
   let refundNote="";
   if(lastJobRefund?.refunded){
@@ -1210,12 +1287,34 @@ function renderFailed(d){
   }else if(lp.method==="balance"){
     refundNote=`<p class="payhint warn">If your balance still looks low, refresh or contact support.</p>${balLine}`;
   }
-  $("#trackbox").innerHTML=`
+  const paint=()=>{
+    const cryptoCard=cryptoRefundCardHtml(lp,S.job);
+    $("#trackbox").innerHTML=`
     <div class="big-bad">Order failed</div>
     <p class="sub">${esc(err)}</p>
     ${refundNote}
+    ${cryptoCard}
     ${S.brand?.woolixOffline?"<p class=\"payhint warn\">This restaurant chain is temporarily offline on Woolix — ordering is not possible yet.</p>":""}
     <div class="btnrow"><button class="btn" onclick="location.reload()">Try again</button></div>`;
+    bindCopyRefund(lp,S.job);
+  };
+  paint();
+  if(lp.method==="crypto"&&!lp.checkoutId&&S.job){
+    fetch("/api/payments/refund-info?job_id="+encodeURIComponent(S.job))
+      .then(r=>r.ok?r.json():null)
+      .then(info=>{
+        if(!info)return;
+        Object.assign(lp,{
+          checkoutId:info.crypto_checkout_id,
+          total:info.crypto_amount_usd??lp.total,
+          nowpaymentsPaymentId:info.nowpayments_payment_id,
+          invoiceId:info.nowpayments_invoice_id,
+          provider:info.crypto_provider||"nowpayments",
+        });
+        S.lastPayment=lp;
+        paint();
+      }).catch(()=>{});
+  }
 }
 
 /* ============ back navigation ============ */

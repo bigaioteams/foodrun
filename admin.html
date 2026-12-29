@@ -251,7 +251,7 @@ function orderTable(rows){
     <td>${esc(o.api_subtotal||o.subtotal||"—")}</td>
     <td>${esc(o.customer_total||o.total||"—")}</td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
-    <td>${esc(o.payment_method||"—")}</td>
+    <td>${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<br><span style="font-size:11px;color:var(--dim)">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · NP ${esc(o.nowpayments_payment_id)}`:""}</span>`:""}</td>
     <td>${esc(o.user_email||o.customer_name||"—")}</td>
   </tr>`;}).join("")}</tbody></table>`;
 }

@@ -405,6 +405,20 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 @keyframes sp { to { transform: rotate(360deg); } }
 .big-ok { color: var(--good); font-size: 1.35rem; font-weight: 800; }
 .big-bad { color: var(--bad); font-size: 1.35rem; font-weight: 800; }
+.refund-ref-card {
+  margin: 16px 0; padding: 16px 18px; border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(165deg, rgba(255, 122, 69, 0.08), rgba(0, 0, 0, 0.25));
+  text-align: left;
+}
+.refund-ref-title { margin: 0 0 4px; font-weight: 800; font-size: 15px; letter-spacing: -0.02em; }
+.refund-ref-grid { display: grid; gap: 10px; }
+.refund-ref-row {
+  display: grid; grid-template-columns: minmax(0, 38%) 1fr; gap: 10px; align-items: start;
+  font-size: 13px; line-height: 1.35;
+}
+.refund-ref-row span { color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.refund-ref-row strong { color: var(--text); word-break: break-all; font-weight: 700; }
 .receipt {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
   padding: 4px 20px; text-align: left; margin-top: 20px;
