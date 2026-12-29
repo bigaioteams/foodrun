@@ -32,7 +32,7 @@ import {
   publicUser,
 } from "./lib/users.mjs";
 import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
-import { ensurePersistentDataDir, persistenceStatus } from "./lib/persistent-data.mjs";
+import { tryEnsurePersistentDataDir, persistenceStatus } from "./lib/persistent-data.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,9 +52,26 @@ function loadEnvFile() {
 loadEnvFile();
 
 const LEGACY_DATA_DIR = path.join(__dirname, "data");
-const DATA_DIR = process.env.FOODRUN_DATA_DIR
-  ? path.resolve(process.env.FOODRUN_DATA_DIR)
-  : LEGACY_DATA_DIR;
+
+function resolveDataDir() {
+  const requested = process.env.FOODRUN_DATA_DIR
+    ? path.resolve(process.env.FOODRUN_DATA_DIR)
+    : LEGACY_DATA_DIR;
+  if (requested === LEGACY_DATA_DIR) {
+    tryEnsurePersistentDataDir(LEGACY_DATA_DIR);
+    return LEGACY_DATA_DIR;
+  }
+  const attempt = tryEnsurePersistentDataDir(requested, { legacyDir: LEGACY_DATA_DIR });
+  if (attempt.ok) return requested;
+  console.error(
+    `FOODRUN_DATA_DIR ${requested} not writable (${attempt.error?.message}). ` +
+      "Add a Render disk at that mount path, or unset FOODRUN_DATA_DIR. Using ./data (ephemeral)."
+  );
+  tryEnsurePersistentDataDir(LEGACY_DATA_DIR);
+  return LEGACY_DATA_DIR;
+}
+
+const DATA_DIR = resolveDataDir();
 const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
 const STORE_CONFIG_FILE = path.join(DATA_DIR, "store-config.json");
 const PORT = Number(process.env.PORT || 3000);
@@ -63,10 +80,7 @@ const API_KEY = process.env.FOODRUN_API_KEY || "";
 const ADMIN_PASS = process.env.FOODRUN_ADMIN_PASS || "admin123";
 const PUBLIC_ORIGIN = (process.env.FOODRUN_PUBLIC_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
 
-ensurePersistentDataDir(DATA_DIR, {
-  legacyDir: DATA_DIR !== LEGACY_DATA_DIR ? LEGACY_DATA_DIR : null,
-});
-const _persist = persistenceStatus();
+const _persist = persistenceStatus(DATA_DIR);
 if (!_persist.ok && _persist.onRender) {
   console.warn(
     "FoodRun: customer accounts, orders, and admin settings RESET on every deploy until you set FOODRUN_DATA_DIR on a Render persistent disk. See DEPLOY.md"
@@ -250,7 +264,7 @@ app.get("/api/health", (_req, res) => {
     ok: true,
     proxy: !!API_KEY,
     nowpayments: nowpaymentsConfigured(),
-    persistence: persistenceStatus(),
+    persistence: persistenceStatus(DATA_DIR),
   });
 });
 
