@@ -247,6 +247,17 @@ function pickDefaultCategory(menu){
   const fresh=cats.find(c=>/fresh|food|meal/i.test(c.name||""));
   return (fresh||cats[0])?.slug||"all";
 }
+/** Woolix often sends category name on items but not category_slug — wire slugs for filtering */
+function enrichMenuCategories(menu){
+  if(!menu||!Array.isArray(menu.items))return menu;
+  const nameToSlug=new Map((menu.categories||[]).map(c=>[String(c.name||"").trim(),c.slug]));
+  menu.items.forEach(it=>{
+    if(it.category_slug)return;
+    const nm=String(it.category||"").trim();
+    if(nm&&nameToSlug.has(nm))it.category_slug=nameToSlug.get(nm);
+  });
+  return menu;
+}
 function menuCacheKey(brandSlug,storeId){return "fr_menu_"+brandSlug+"_"+storeId;}
 function setStep(n){
   document.body.classList.toggle("on-menu",n===4);
@@ -487,7 +498,8 @@ function renderStores(){
 
 /* ============ step 4: menu + cart ============ */
 function applyMenu(d){
-  S.menu=(DEMO&&S.brand.slug==="fg")?DEMO_MENU:d;
+  const raw=(DEMO&&S.brand.slug==="fg")?DEMO_MENU:d;
+  S.menu=enrichMenuCategories(raw);
   S.cat=pickDefaultCategory(S.menu);
   S.menuShow=MENU_CHUNK;
   renderCats();renderItems();
@@ -741,6 +753,24 @@ function openReview(body){
     <div id="estbox"></div>
     <button class="btn" id="placebtn" style="width:100%;margin-top:12px">Continue</button>`,
   ()=>{
+    const collect=()=>{
+      const payload={...body};
+      const nm=$("#pname").value.trim();if(nm)payload.pickup_name=nm;
+      const pt=$("#ptime").value.trim();if(pt)payload.pickup_time=pt;
+      if(S.mode==="delivery"){
+        const zipv=$("#dzip").value.trim(),str=$("#dstreet").value.trim();
+        payload.delivery_address={street:str,city:$("#dcity").value.trim(),state:$("#dstate").value.trim().toUpperCase(),zip:zipv,
+          dropoff_option:$("#dropped").value,instructions:$("#dbuild").value.trim()||undefined};
+        if(!payload.delivery_address.instructions)delete payload.delivery_address.instructions;
+        payload.phone=$("#dphone").value.replace(/\D/g,"");
+        payload.delivery_tip=Number($("#dtip").value)||0;
+      }
+      if(b.curbside){
+        payload.curbside={make:$("#cvmake").value.trim(),model:$("#cvmodel").value.trim(),color:$("#cvcolor").value.trim()};
+      }
+      if(b.card&&S.payMethod==="crypto"&&$("#cardvcc")?.value.trim())payload.vcc=$("#cardvcc").value.trim();
+      return payload;
+    };
     const renderPayPanel=()=>{
       refreshCheckoutSheetTotals();
       const pb=$("#placebtn");
@@ -777,24 +807,6 @@ function openReview(body){
     renderPayPanel();
     bindQuoteRefresh(collect,renderPayPanel);
     runAutoQuote(collect,renderPayPanel);
-    const collect=()=>{
-      const payload={...body};
-      const nm=$("#pname").value.trim();if(nm)payload.pickup_name=nm;
-      const pt=$("#ptime").value.trim();if(pt)payload.pickup_time=pt;
-      if(S.mode==="delivery"){
-        const zipv=$("#dzip").value.trim(),str=$("#dstreet").value.trim();
-        payload.delivery_address={street:str,city:$("#dcity").value.trim(),state:$("#dstate").value.trim().toUpperCase(),zip:zipv,
-          dropoff_option:$("#dropped").value,instructions:$("#dbuild").value.trim()||undefined};
-        if(!payload.delivery_address.instructions)delete payload.delivery_address.instructions;
-        payload.phone=$("#dphone").value.replace(/\D/g,"");
-        payload.delivery_tip=Number($("#dtip").value)||0;
-      }
-      if(b.curbside){
-        payload.curbside={make:$("#cvmake").value.trim(),model:$("#cvmodel").value.trim(),color:$("#cvcolor").value.trim()};
-      }
-      if(b.card&&S.payMethod==="crypto"&&$("#cardvcc")?.value.trim())payload.vcc=$("#cardvcc").value.trim();
-      return payload;
-    };
     $("#placebtn").onclick=()=>{
       const nm=$("#pname").value.trim();
       if(!nm){toast("Add your name for the order",1);return}
