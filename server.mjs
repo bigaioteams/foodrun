@@ -27,14 +27,17 @@ import {
   deductBalance,
   exportUsersForConfig,
   findUserById,
-  hydrateUsersFromConfig,
   listUsers,
   publicUser,
   adminUserDetail,
+  reconcileUsersWithConfig,
+  restoreUsersFromBackup,
+  setUsersChangedHook,
 } from "./lib/users.mjs";
 import { summarizeWoolixFromOrders } from "./lib/woolix-summary.mjs";
 import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
 import { tryEnsurePersistentDataDir, persistenceStatus } from "./lib/persistent-data.mjs";
+import { backupFileIfExists, safeCustomerAccountsPatch } from "./lib/data-guard.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -59,16 +62,23 @@ function resolveDataDir() {
   const requested = process.env.FOODRUN_DATA_DIR
     ? path.resolve(process.env.FOODRUN_DATA_DIR)
     : LEGACY_DATA_DIR;
-  if (requested === LEGACY_DATA_DIR) {
+  const legacyResolved = path.resolve(LEGACY_DATA_DIR);
+  const requestedResolved = path.resolve(requested);
+  if (requestedResolved === legacyResolved) {
     tryEnsurePersistentDataDir(LEGACY_DATA_DIR);
     return LEGACY_DATA_DIR;
   }
   const attempt = tryEnsurePersistentDataDir(requested, { legacyDir: LEGACY_DATA_DIR });
   if (attempt.ok) return requested;
-  console.error(
+  const onRender = !!(process.env.RENDER || process.env.RENDER_SERVICE_ID);
+  const msg =
     `FOODRUN_DATA_DIR ${requested} not writable (${attempt.error?.message}). ` +
-      "Add a Render disk at that mount path, or unset FOODRUN_DATA_DIR. Using ./data (ephemeral)."
-  );
+    "Add a Render disk at that mount path.";
+  if (onRender && process.env.FOODRUN_DATA_DIR) {
+    console.error("FATAL:", msg);
+    process.exit(1);
+  }
+  console.error(msg + " Using ./data (ephemeral).");
   tryEnsurePersistentDataDir(LEGACY_DATA_DIR);
   return LEGACY_DATA_DIR;
 }
@@ -91,7 +101,6 @@ if (!_persist.ok && _persist.onRender) {
   console.log(`FoodRun persistent data: ${_persist.dataDir}`);
 }
 const USERS_FILE = path.join(DATA_DIR, "users.json");
-if (!fs.existsSync(USERS_FILE)) fs.writeFileSync(USERS_FILE, "[]");
 function defaultPayments() {
   return {
     balance: { enabled: true },
@@ -130,7 +139,10 @@ function readOrders() {
   }
 }
 function writeOrders(list) {
-  fs.writeFileSync(ORDERS_FILE, JSON.stringify(list.slice(0, 10_000), null, 2));
+  backupFileIfExists(ORDERS_FILE);
+  const tmp = ORDERS_FILE + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(list.slice(0, 10_000), null, 2));
+  fs.renameSync(tmp, ORDERS_FILE);
 }
 function readStoreConfig() {
   try {
@@ -143,11 +155,18 @@ function readStoreConfig() {
 }
 function writeStoreConfig(patch) {
   const cur = readStoreConfig();
-  const next = { ...cur, ...(patch && typeof patch === "object" ? patch : {}) };
+  const body = patch && typeof patch === "object" ? { ...patch } : {};
+  if (body.customer_accounts) {
+    body.customer_accounts = safeCustomerAccountsPatch(cur.customer_accounts, body.customer_accounts);
+  }
+  const next = { ...cur, ...body };
   if (patch?.payments) next.payments = mergePayments({ ...cur.payments, ...patch.payments });
-  if (!patch?.customer_accounts && cur.customer_accounts) next.customer_accounts = cur.customer_accounts;
+  if (!body.customer_accounts && cur.customer_accounts) next.customer_accounts = cur.customer_accounts;
   delete next.key;
-  fs.writeFileSync(STORE_CONFIG_FILE, JSON.stringify(next, null, 2));
+  backupFileIfExists(STORE_CONFIG_FILE);
+  const tmp = STORE_CONFIG_FILE + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+  fs.renameSync(tmp, STORE_CONFIG_FILE);
 }
 
 function syncUsersToStoreConfig() {
@@ -158,7 +177,21 @@ function syncUsersToStoreConfig() {
   }
 }
 
-hydrateUsersFromConfig(DATA_DIR, readStoreConfig().customer_accounts);
+setUsersChangedHook(() => syncUsersToStoreConfig());
+
+function bootCustomerData() {
+  restoreUsersFromBackup(DATA_DIR);
+  const cfg = readStoreConfig();
+  const rec = reconcileUsersWithConfig(DATA_DIR, cfg.customer_accounts);
+  if (rec.restored || rec.merged) {
+    console.log(`Users recovered: ${rec.restored} restored, ${rec.merged} merged from store-config`);
+  }
+  syncUsersToStoreConfig();
+  const nUsers = listUsers(DATA_DIR, { limit: 10_000 }).length;
+  const nOrders = readOrders().length;
+  console.log(`FoodRun data ready: ${nUsers} customer account(s), ${nOrders} order log row(s)`);
+}
+bootCustomerData();
 
 function requestOrigin(req) {
   if (PUBLIC_ORIGIN) return PUBLIC_ORIGIN;
@@ -666,6 +699,24 @@ app.get("/api/admin/users/:userId", (req, res) => {
     return;
   }
   res.json({ user: detail });
+});
+
+app.get("/api/admin/data-status", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const users = listUsers(DATA_DIR, { limit: 10_000 });
+  const orders = readOrders();
+  const cfg = readStoreConfig();
+  res.json({
+    persistence: persistenceStatus(DATA_DIR),
+    users_count: users.length,
+    orders_count: orders.length,
+    config_accounts_mirror: Array.isArray(cfg.customer_accounts) ? cfg.customer_accounts.length : 0,
+    has_users_backup: fs.existsSync(USERS_FILE + ".bak"),
+    data_dir: DATA_DIR,
+  });
 });
 
 app.get("/api/admin/woolix", (req, res) => {

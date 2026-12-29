@@ -37,7 +37,7 @@
 
   <section id="tab-overview">
     <p id="persistwarn" class="admin-panel hidden" style="margin:0 0 12px;padding:12px 16px;font-size:13px;border:1px solid var(--warn);color:var(--warn)">
-      <strong>Data resets on every deploy.</strong> Upgrade to Render <strong>Starter</strong>, add a 1&nbsp;GB disk at <code>/var/data</code>, and set <code>FOODRUN_DATA_DIR=/var/data</code> (see DEPLOY.md). Until then, users and orders are wiped when you push.
+      <strong>Data may reset on deploy.</strong> Use Render <strong>Starter + disk</strong> mounted at <code>/opt/render/project/src/data</code> (see DEPLOY.md). When persistence is OK, users/orders live on the disk — not in the git deploy package.
     </p>
     <p class="admin-panel" style="margin:0 0 12px;padding:12px 16px;font-size:14px">
       <strong id="usercountline">Customer accounts: —</strong>
