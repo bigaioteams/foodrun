@@ -268,6 +268,10 @@ function cartSubtotal(){return S.cart.reduce((a,l)=>a+l.cost*l.qty,0)}          
 function cartRetailTotal(){return S.cart.reduce((a,l)=>a+(l.retail!=null?l.retail:l.cost)*l.qty,0)}  // customer-facing total
 function payCfg(){return FR_CFG.payments||{}}
 function messageServiceFee(){const n=Number(payCfg().messageFee);return Number.isFinite(n)?n:1}
+function cryptoUsesNowpayments(){
+  const c=payCfg().crypto||{};
+  return c.enabled!==false&&c.mode==="nowpayments"&&!!c.nowpaymentsReady;
+}
 function checkoutServiceFee(){return S.payMethod==="message"?messageServiceFee():0}
 function passThroughFees(){
   const f=S.feeQuote||{};
@@ -746,6 +750,10 @@ function openReview(body){
           <div class="field"><label>Cart code</label><input id="cartcode" maxlength="8" placeholder="a1b2c3" autocapitalize="off" autocomplete="off"></div>
           <p class="payhint">Includes a ${money(messageServiceFee())} fee for manual placement.</p>`;
         if(pb)pb.textContent="Open message to place";
+      }else if(cryptoUsesNowpayments()){
+        $("#paypanel").innerHTML=`<p class="payhint">Pay <strong>${money(customerCheckoutTotal())}</strong> with crypto via <strong>NOWPayments</strong> (many coins). We place your restaurant order after payment confirms.</p>
+          <p class="payhint" style="font-size:12px;color:var(--muted)">No extra placement fee for crypto.</p>`;
+        if(pb)pb.textContent="Pay with crypto";
       }else{
         const addr=pc.crypto?.address||"";
         const net=esc(pc.crypto?.network||"");
@@ -753,7 +761,7 @@ function openReview(body){
         $("#paypanel").innerHTML=addr?`<p class="payhint">Send <strong>${money(customerCheckoutTotal())}</strong> in ${lab}${net?` (${net})`:""} to:</p>
           <div class="cryptoaddr"><code id="cryptoaddr">${esc(addr)}</code><button type="button" class="btn ghost copymini" id="copyaddr">Copy</button></div>
           <label class="opt cryptoack"><input type="checkbox" id="cryptook"> <span>I sent the exact amount</span></label>`:
-          `<p class="payhint warn">Crypto address not set yet — ask the store owner to add it in admin.</p>`;
+          `<p class="payhint warn">Crypto not configured — enable NOWPayments on the server or set a wallet in admin.</p>`;
         const _ca=$("#copyaddr");if(_ca)_ca.onclick=()=>copyText(addr);
         if(pb)pb.textContent="Place order";
       }
@@ -809,10 +817,31 @@ function openReview(body){
         }).catch(e=>{$("#placebtn").disabled=false;toast(e.message,1)});
         return;
       }
-      const addr=payCfg().crypto?.address;
-      if(addr&&!$("#cryptook")?.checked){toast("Confirm you sent crypto first",1);return}
       const p=collect();
       if(b.card&&!$("#cardvcc")?.value.trim()&&!p.vcc){toast("Card required to pay the remaining balance",1);return}
+      if(cryptoUsesNowpayments()){
+        $("#placebtn").disabled=true;$("#placebtn").textContent="Opening payment…";
+        fetch("/api/payments/nowpayments/checkout",{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({
+            price_amount:customerCheckoutTotal(),
+            woolix_payload:p,
+            meta:{
+              customer_name:nm,zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+              store_name:S.store?.name,mode:S.mode,customer_total:money(customerCheckoutTotal()),
+              items_summary:itemsSummary(),
+            },
+          }),
+        }).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
+          if(!ok)throw new Error(d.error||"Could not start crypto payment");
+          if(!d.invoiceUrl)throw new Error("No payment link returned");
+          S.lastPayment={method:"crypto",total:customerCheckoutTotal(),fees:passThroughFees()};
+          location.href=d.invoiceUrl;
+        }).catch(e=>{$("#placebtn").disabled=false;$("#placebtn").textContent="Pay with crypto";toast(e.message,1)});
+        return;
+      }
+      const addr=payCfg().crypto?.address;
+      if(addr&&!$("#cryptook")?.checked){toast("Confirm you sent crypto first",1);return}
       $("#placebtn").disabled=true;$("#placebtn").textContent="Placing…";
       api("/food/api/v1/orders",{method:"POST",body:p})
         .then(d=>{S.lastPayment={method:"crypto",total:customerCheckoutTotal(),fees:passThroughFees()};closeSheet();startTrack(d.job_id);})
@@ -837,6 +866,38 @@ function startTrack(jobId){
   S.job=jobId;setStep(5);
   $("#trackbox").innerHTML=`<h2>Placing your order…</h2><p class="sub">Hang tight — this usually takes a few seconds.</p><div class="spin"></div>`;
   poll();
+}
+function handleNpReturn(checkoutId){
+  setStep(5);
+  const box=$("#trackbox");
+  box.innerHTML=`<h2>Confirming crypto payment…</h2><p class="sub">This may take a minute after you pay.</p><div class="spin"></div>`;
+  let tries=0;
+  const attempt=()=>{
+    fetch("/api/payments/nowpayments/finalize",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({checkout_id:checkoutId}),
+    }).then(r=>r.json().then(d=>({status:r.status,d}))).then(({status,d})=>{
+      if(d.ok&&d.job_id){
+        S.lastPayment={method:"crypto",total:null,fees:null};
+        history.replaceState({},"",location.pathname);
+        startTrack(d.job_id);
+        return;
+      }
+      if(status===202||d.status==="awaiting_payment"){
+        tries++;if(tries>40){throw new Error("Payment not confirmed yet. Refresh in a minute or contact support.");}
+        setTimeout(attempt,3000);
+        return;
+      }
+      throw new Error(d.error||d.message||"Payment could not be confirmed");
+    }).catch(e=>{
+      box.innerHTML=`<div class="big-bad">Payment pending</div><p class="sub">${esc(e.message)}</p>
+        <div class="btnrow"><button type="button" class="btn" id="npretry">Try again</button>
+        <button type="button" class="btn ghost" id="nphome">Home</button></div>`;
+      $("#npretry").onclick=()=>handleNpReturn(checkoutId);
+      $("#nphome").onclick=()=>{location.href="/";};
+    });
+  };
+  attempt();
 }
 function poll(){
   clearTimeout(S.pollTimer);
@@ -912,7 +973,12 @@ document.querySelectorAll(".back").forEach(b=>b.onclick=()=>{
 setStep(1);
 const _sz=localStorage.getItem("fr_zip");if(_sz)$("#zipin").value=_sz;
 $("#zipin").addEventListener("change",()=>{const v=$("#zipin").value.trim();if(/^\d{5}$/.test(v))localStorage.setItem("fr_zip",v);});
-loadRemoteConfig().then(()=>loadBrands()).finally(()=>{syncKeyBtn();refreshPricing();setStep(1);});
+const _np=new URLSearchParams(location.search).get("np_checkout");
+if(_np){
+  loadRemoteConfig().then(()=>handleNpReturn(_np));
+}else{
+  loadRemoteConfig().then(()=>loadBrands()).finally(()=>{syncKeyBtn();refreshPricing();setStep(1);});
+}
 </script>
 </body>
 </html>

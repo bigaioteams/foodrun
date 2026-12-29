@@ -8,6 +8,8 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { randomUUID } from "crypto";
 import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-sync.mjs";
+import { finalizeCheckout, markPendingFromIpn, startNowpaymentsCheckout } from "./lib/crypto-checkout.mjs";
+import { nowpaymentsConfigured, verifyIpnSignature } from "./lib/nowpayments.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -33,6 +35,7 @@ const PORT = Number(process.env.PORT || 3000);
 const API_BASE = (process.env.FOODRUN_API_BASE || "https://woolix.net").replace(/\/$/, "");
 const API_KEY = process.env.FOODRUN_API_KEY || "";
 const ADMIN_PASS = process.env.FOODRUN_ADMIN_PASS || "admin123";
+const PUBLIC_ORIGIN = (process.env.FOODRUN_PUBLIC_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(ORDERS_FILE)) fs.writeFileSync(ORDERS_FILE, "[]");
@@ -41,6 +44,8 @@ function defaultPayments() {
     messageFee: 1,
     crypto: {
       enabled: true,
+      mode: nowpaymentsConfigured() ? "nowpayments" : "manual",
+      payCurrency: "",
       label: process.env.FOODRUN_CRYPTO_LABEL || "USDT",
       network: process.env.FOODRUN_CRYPTO_NETWORK || "TRC20",
       address: process.env.FOODRUN_CRYPTO_ADDRESS || "",
@@ -114,6 +119,35 @@ function writeStoreConfig(cfg) {
   fs.writeFileSync(STORE_CONFIG_FILE, JSON.stringify(cfg, null, 2));
 }
 
+function requestOrigin(req) {
+  if (PUBLIC_ORIGIN) return PUBLIC_ORIGIN;
+  const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
+  const host = req.headers["x-forwarded-host"] || req.headers.host || "";
+  if (host) return `${proto}://${host}`.replace(/\/$/, "");
+  return `http://localhost:${PORT}`;
+}
+
+function publicPayments(cfg) {
+  const p = mergePayments(cfg?.payments);
+  const crypto = { ...p.crypto };
+  crypto.nowpaymentsReady = nowpaymentsConfigured();
+  if (crypto.mode === "nowpayments") delete crypto.address;
+  return { ...p, crypto };
+}
+
+async function placeWoolixOrder(payload) {
+  if (!API_KEY) throw new Error("FOODRUN_API_KEY is not set on the server.");
+  const upstream = await fetch(`${API_BASE}/food/api/v1/orders`, {
+    method: "POST",
+    headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) throw new Error(data.error || data.message || "Woolix order failed");
+  if (!data.job_id) throw new Error("Woolix did not return a job id");
+  return data;
+}
+
 function adminOk(req) {
   const h = req.headers["x-admin-password"] || req.headers.authorization?.replace(/^Bearer\s+/i, "") || "";
   return h === ADMIN_PASS;
@@ -158,13 +192,91 @@ app.get("/api/store-config", (_req, res) => {
     discount: c.discount ?? 50,
     overrides: c.overrides || {},
     brands: c.brands || [],
-    payments: c.payments || mergePayments(),
+    payments: publicPayments(c),
     useProxy: !!API_KEY,
   });
 });
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, proxy: !!API_KEY });
+  res.json({ ok: true, proxy: !!API_KEY, nowpayments: nowpaymentsConfigured() });
+});
+
+/* ——— NOWPayments crypto checkout ——— */
+app.post("/api/payments/nowpayments/checkout", async (req, res) => {
+  const cfg = readStoreConfig();
+  const cryptoCfg = mergePayments(cfg.payments).crypto;
+  if (cryptoCfg.enabled === false || cryptoCfg.mode !== "nowpayments") {
+    res.status(400).json({ error: "Crypto payments via NOWPayments are not enabled." });
+    return;
+  }
+  if (!nowpaymentsConfigured()) {
+    res.status(503).json({ error: "NOWPayments API key is not configured on the server." });
+    return;
+  }
+  const body = req.body || {};
+  const priceAmount = Number(body.price_amount);
+  const woolixPayload = body.woolix_payload;
+  if (!woolixPayload || typeof woolixPayload !== "object") {
+    res.status(400).json({ error: "woolix_payload required" });
+    return;
+  }
+  try {
+    const result = await startNowpaymentsCheckout({
+      dataDir: DATA_DIR,
+      publicOrigin: requestOrigin(req),
+      priceAmount,
+      woolixPayload,
+      meta: body.meta || {},
+      payCurrency: body.pay_currency || cryptoCfg.payCurrency || "",
+    });
+    res.json(result);
+  } catch (e) {
+    res.status(502).json({ error: e.message || "Could not create crypto invoice" });
+  }
+});
+
+app.post("/api/payments/nowpayments/finalize", async (req, res) => {
+  const checkoutId = String(req.body?.checkout_id || "").trim();
+  if (!checkoutId) {
+    res.status(400).json({ error: "checkout_id required" });
+    return;
+  }
+  try {
+    const result = await finalizeCheckout({
+      dataDir: DATA_DIR,
+      checkoutId,
+      placeWoolix: placeWoolixOrder,
+    });
+    res.status(result.ok ? 200 : 202).json(result);
+  } catch (e) {
+    res.status(502).json({ error: e.message || "Finalize failed" });
+  }
+});
+
+app.post("/api/payments/nowpayments/ipn", async (req, res) => {
+  const sig = req.headers["x-nowpayments-sig"];
+  const body = req.body || {};
+  const ipnSecret = process.env.NOWPAYMENTS_IPN_SECRET?.trim();
+  if (ipnSecret) {
+    if (!verifyIpnSignature(body, sig)) {
+      res.status(401).json({ error: "Invalid signature" });
+      return;
+    }
+  } else {
+    console.warn("NOWPAYMENTS_IPN_SECRET not set — accepting IPN without signature check");
+  }
+  const orderId = String(body.order_id || "");
+  const paymentStatus = body.payment_status;
+  const paymentId = body.payment_id != null ? String(body.payment_id) : "";
+  if (orderId) markPendingFromIpn(DATA_DIR, orderId, paymentStatus, paymentId);
+  if (orderId && (paymentStatus === "finished" || paymentStatus === "confirmed")) {
+    try {
+      await finalizeCheckout({ dataDir: DATA_DIR, checkoutId: orderId, placeWoolix: placeWoolixOrder });
+    } catch (e) {
+      console.warn("NOWPayments IPN finalize:", e.message);
+    }
+  }
+  res.json({ ok: true });
 });
 
 app.get("/api/brands", (_req, res) => {

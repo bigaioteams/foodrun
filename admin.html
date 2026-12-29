@@ -79,17 +79,24 @@
       <div class="field"><label>Message placement fee ($)</label>
         <input type="number" id="pfee" min="0" step="0.5" value="1"></div>
       <p style="margin:12px 0 8px;font-size:13px;font-weight:700;color:var(--muted)">Crypto</p>
-      <div class="field"><label>Wallet address</label><input id="paddr" placeholder="USDT / BTC address"></div>
-      <div class="field2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <div class="field"><label>Asset label</label><input id="plabel" placeholder="USDT"></div>
-        <div class="field"><label>Network</label><input id="pnet" placeholder="TRC20"></div>
+      <div class="field"><label>Crypto checkout</label>
+        <select id="pcryptomode"><option value="nowpayments">NOWPayments (recommended)</option><option value="manual">Manual wallet address</option></select></div>
+      <div class="field"><label>NOWPayments pay currency (optional)</label>
+        <input id="ppaycur" placeholder="e.g. usdttrc20, btc — blank = customer chooses"></div>
+      <p style="font-size:12px;color:var(--dim);margin:-4px 0 10px">API keys: server env <code>NOWPAYMENTS_API_KEY</code> and <code>NOWPAYMENTS_IPN_SECRET</code>. Set IPN URL to <code>https://yourdomain.com/api/payments/nowpayments/ipn</code> in NOWPayments dashboard.</p>
+      <div id="manualcrypto">
+        <div class="field"><label>Wallet address (manual mode only)</label><input id="paddr" placeholder="USDT / BTC address"></div>
+        <div class="field2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="field"><label>Asset label</label><input id="plabel" placeholder="USDT"></div>
+          <div class="field"><label>Network</label><input id="pnet" placeholder="TRC20"></div>
+        </div>
       </div>
       <p style="margin:12px 0 8px;font-size:13px;font-weight:700;color:var(--muted)">Message to place</p>
       <div class="field"><label>Contact link (Telegram, SMS, WhatsApp)</label><input id="purl" placeholder="https://t.me/yourname or sms:+15551234567"></div>
       <div class="field"><label>Display name</label><input id="pdisp" placeholder="@yourname"></div>
       <button type="button" class="btn" id="psave">Save payments</button>
       <p style="font-size:12px;color:var(--dim);margin-top:12px;line-height:1.45">
-        Card / Stripe-style processor coming soon — config slot: <code>payments.processor</code>.
+        Crypto via NOWPayments places the Woolix order only after payment confirms. Manual mode keeps the old “send to wallet” flow.
       </p>
     </div>
     <div class="admin-panel"><h3 style="margin:0 0 8px">API</h3>
@@ -209,7 +216,7 @@ $("#psave").onclick=async()=>{
       ...cur,
       payments:{
         messageFee:Number($("#pfee").value)||1,
-        crypto:{...(cur.payments?.crypto||{}),address:$("#paddr").value.trim(),label:$("#plabel").value.trim()||"USDT",network:$("#pnet").value.trim(),enabled:true},
+        crypto:{...(cur.payments?.crypto||{}),mode:$("#pcryptomode").value,payCurrency:$("#ppaycur").value.trim(),address:$("#paddr").value.trim(),label:$("#plabel").value.trim()||"USDT",network:$("#pnet").value.trim(),enabled:true},
         message:{...(cur.payments?.message||{}),contactUrl:$("#purl").value.trim(),contactDisplay:$("#pdisp").value.trim(),enabled:true},
         processor:cur.payments?.processor||{enabled:false,provider:""},
       },
@@ -224,9 +231,13 @@ async function boot(){
     $("#sdisc").value=cfg.discount??50;
     const p=cfg.payments||{};
     $("#pfee").value=p.messageFee??1;
+    $("#pcryptomode").value=p.crypto?.mode||"nowpayments";
+    $("#ppaycur").value=p.crypto?.payCurrency||"";
     $("#paddr").value=p.crypto?.address||"";
     $("#plabel").value=p.crypto?.label||"USDT";
     $("#pnet").value=p.crypto?.network||"TRC20";
+    $("#manualcrypto").style.display=$("#pcryptomode").value==="manual"?"block":"none";
+    $("#pcryptomode").onchange=()=>{$("#manualcrypto").style.display=$("#pcryptomode").value==="manual"?"block":"none";};
     $("#purl").value=p.message?.contactUrl||"";
     $("#pdisp").value=p.message?.contactDisplay||"";
     await loadStats();

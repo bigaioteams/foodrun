@@ -3,5 +3,6 @@ dist
 .env
 data/orders.json
 data/store-config.json
+data/pending-crypto.json
 .env.local
 .DS_Store
