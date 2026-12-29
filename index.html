@@ -258,7 +258,7 @@ function enrichMenuCategories(menu){
   });
   return menu;
 }
-function menuCacheKey(brandSlug,storeId){return "fr_menu_"+brandSlug+"_"+storeId;}
+function menuCacheKey(brandSlug,storeId){return "fr_menu_v2_"+brandSlug+"_"+storeId;}
 function setStep(n){
   document.body.classList.toggle("on-menu",n===4);
   document.body.dataset.step=String(n);
@@ -545,9 +545,19 @@ function renderCats(){
     renderItems();
   });
 }
+function categoryNameForSlug(slug){
+  const c=(S.menu?.categories||[]).find(x=>x.slug===slug);
+  return c?String(c.name||"").trim():"";
+}
+function itemInCategory(it,catSlug){
+  if(!catSlug||catSlug==="all")return true;
+  if((it.category_slug||"")===catSlug)return true;
+  const nm=categoryNameForSlug(catSlug);
+  return nm&&String(it.category||"").trim()===nm;
+}
 function filteredMenuItems(){
   let items=(S.menu?.items||[]);
-  if(S.cat!=="all")items=items.filter(it=>(it.category_slug||"")===S.cat);
+  if(S.cat!=="all")items=items.filter(it=>itemInCategory(it,S.cat));
   return items;
 }
 function renderItems(){
