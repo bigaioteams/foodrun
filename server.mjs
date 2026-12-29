@@ -32,6 +32,7 @@ import {
   publicUser,
 } from "./lib/users.mjs";
 import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
+import { ensurePersistentDataDir, persistenceStatus } from "./lib/persistent-data.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -50,9 +51,10 @@ function loadEnvFile() {
 }
 loadEnvFile();
 
+const LEGACY_DATA_DIR = path.join(__dirname, "data");
 const DATA_DIR = process.env.FOODRUN_DATA_DIR
   ? path.resolve(process.env.FOODRUN_DATA_DIR)
-  : path.join(__dirname, "data");
+  : LEGACY_DATA_DIR;
 const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
 const STORE_CONFIG_FILE = path.join(DATA_DIR, "store-config.json");
 const PORT = Number(process.env.PORT || 3000);
@@ -61,8 +63,17 @@ const API_KEY = process.env.FOODRUN_API_KEY || "";
 const ADMIN_PASS = process.env.FOODRUN_ADMIN_PASS || "admin123";
 const PUBLIC_ORIGIN = (process.env.FOODRUN_PUBLIC_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
 
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-if (!fs.existsSync(ORDERS_FILE)) fs.writeFileSync(ORDERS_FILE, "[]");
+ensurePersistentDataDir(DATA_DIR, {
+  legacyDir: DATA_DIR !== LEGACY_DATA_DIR ? LEGACY_DATA_DIR : null,
+});
+const _persist = persistenceStatus();
+if (!_persist.ok && _persist.onRender) {
+  console.warn(
+    "FoodRun: customer accounts, orders, and admin settings RESET on every deploy until you set FOODRUN_DATA_DIR on a Render persistent disk. See DEPLOY.md"
+  );
+} else if (_persist.ok) {
+  console.log(`FoodRun persistent data: ${_persist.dataDir}`);
+}
 const USERS_FILE = path.join(DATA_DIR, "users.json");
 if (!fs.existsSync(USERS_FILE)) fs.writeFileSync(USERS_FILE, "[]");
 function defaultPayments() {
@@ -235,7 +246,12 @@ app.get("/api/store-config", (_req, res) => {
 });
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, proxy: !!API_KEY, nowpayments: nowpaymentsConfigured() });
+  res.json({
+    ok: true,
+    proxy: !!API_KEY,
+    nowpayments: nowpaymentsConfigured(),
+    persistence: persistenceStatus(),
+  });
 });
 
 app.get("/api/bootstrap", (_req, res) => {

@@ -44,7 +44,7 @@ git push -u origin main
    - **Runtime:** Node
    - **Build command:** `npm install`
    - **Start command:** `npm start`
-   - **Instance:** Free or Starter (free sleeps when idle; first load may be slow).
+   - **Instance:** **Starter** (or higher) if you want accounts, orders, and admin settings to survive deploys — **Free wipes all `data/` on every deploy**.
 4. **Environment** → add:
 
    | Key | Value |
@@ -55,13 +55,23 @@ git push -u origin main
 
    Optional: `FOODRUN_CRYPTO_ADDRESS`, `FOODRUN_CONTACT_URL`, `FOODRUN_CONTACT_DISPLAY`
 
-5. **Disks** → add disk (~1 GB) → mount path:
+5. **Upgrade to Starter** (Disks are not available on Free).
+
+6. **Disks** → **Add disk** (1 GB) → mount path:
 
    ```
-   /opt/render/project/src/data
+   /var/data
    ```
 
-   (So orders and `store-config.json` survive redeploys.)
+7. **Environment** → add:
+
+   | Key | Value |
+   |-----|--------|
+   | `FOODRUN_DATA_DIR` | `/var/data` |
+
+   User accounts (`users.json`), orders, and `store-config.json` are stored **only** under this path. Brand catalog files in the repo `data/` folder still ship with each deploy.
+
+   Or apply `render.yaml` as a Blueprint (includes disk + env).
 
 6. **Create Web Service** → wait for deploy → open the `*.onrender.com` URL.
 7. Test: homepage → ZIP search → `https://YOUR-APP.onrender.com/admin.html`
@@ -99,7 +109,7 @@ git push -u origin main
 | Problem | Fix |
 |---------|-----|
 | ZIP search fails | `FOODRUN_API_KEY` set on Render? Redeploy after env change. |
-| Orders/config lost | Disk mounted at `/opt/render/project/src/data`. |
+| Everything “deleted” after deploy | Free tier = ephemeral disk. Use **Starter + 1GB disk at `/var/data`** + `FOODRUN_DATA_DIR=/var/data`. Check `GET /api/health` → `persistence.ok`. |
 | Admin 401 | `FOODRUN_ADMIN_PASS` on server matches what you type. |
 | Site sleeps (free) | Upgrade plan or use a uptime ping (optional). |
 

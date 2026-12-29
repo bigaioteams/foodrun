@@ -1,17 +1,24 @@
-# Optional: Render Blueprint — or set the same values in the dashboard manually.
+# Render Blueprint — sync this repo or copy settings manually in the Dashboard.
+# Persistent data requires Starter (or higher); free tier wipes files on every deploy.
 services:
   - type: web
     name: foodrun
     runtime: node
-    plan: free
+    plan: starter
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /api/health
+    disk:
+      name: foodrun-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: "20"
       - key: AUTO_SYNC_BRANDS
         value: "1"
+      - key: FOODRUN_DATA_DIR
+        value: /var/data
       - key: FOODRUN_API_KEY
         sync: false
       - key: FOODRUN_ADMIN_PASS
