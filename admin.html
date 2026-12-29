@@ -8,23 +8,30 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css">
+<link rel="stylesheet" href="foodrun.css?v=admin-premium">
 </head>
 <body class="admin-body">
 
-<div id="login" class="admin-panel" style="max-width:400px;margin:80px auto 0;text-align:center">
-  <h2 style="margin:0 0 8px">FoodRun Admin</h2>
-  <p style="color:var(--muted);margin:0 0 16px;font-size:14px">Store dashboard — not linked from the customer site.</p>
-  <div class="field"><label>Password</label><input type="password" id="lpass" autocomplete="current-password"></div>
-  <button class="btn" type="button" id="lgo" style="width:100%;margin-top:8px">Sign in</button>
-  <p style="font-size:12px;color:var(--dim);margin-top:12px">Set <code>FOODRUN_ADMIN_PASS</code> on the server.</p>
+<div id="login" class="admin-panel admin-login-card">
+  <div class="admin-brand">
+    <div class="admin-brand-mark">FR</div>
+    <div><h2 style="margin:0;font-size:1.2rem">FoodRun Admin</h2><p class="sub" style="margin:4px 0 0">Store operations</p></div>
+  </div>
+  <div class="field" style="text-align:left"><label>Password</label><input type="password" id="lpass" autocomplete="current-password"></div>
+  <button class="btn" type="button" id="lgo" style="width:100%;margin-top:12px;padding:14px">Sign in</button>
+  <p style="font-size:12px;color:var(--dim);margin-top:14px">Server env <code>FOODRUN_ADMIN_PASS</code></p>
 </div>
 
 <div id="app" class="hidden admin-wrap">
   <header>
-    <h1>FoodRun Admin</h1>
-    <a href="/" class="btn ghost" style="margin-left:auto;text-decoration:none;font-size:13px">View storefront</a>
-    <button type="button" class="btn ghost" id="logout" style="font-size:13px">Sign out</button>
+    <div class="admin-brand">
+      <div class="admin-brand-mark">FR</div>
+      <div><h1>FoodRun</h1><p class="sub">Admin dashboard</p></div>
+    </div>
+    <div class="admin-header-actions">
+      <a href="/" class="btn ghost" style="text-decoration:none;font-size:13px">Storefront</a>
+      <button type="button" class="btn ghost" id="logout" style="font-size:13px">Sign out</button>
+    </div>
   </header>
 
   <div class="admin-tabs" id="tabs">
@@ -36,45 +43,46 @@
   </div>
 
   <section id="tab-overview">
-    <p id="persistwarn" class="admin-panel hidden" style="margin:0 0 12px;padding:12px 16px;font-size:13px;border:1px solid var(--warn);color:var(--warn)">
+    <p id="persistwarn" class="admin-persist-warn hidden">
       <strong>Data may reset on deploy.</strong> Use Render <strong>Starter + disk</strong> mounted at <code>/opt/render/project/src/data</code> (see DEPLOY.md). When persistence is OK, users/orders live on the disk — not in the git deploy package.
     </p>
-    <p class="admin-panel" style="margin:0 0 12px;padding:12px 16px;font-size:14px">
-      <strong id="usercountline">Customer accounts: —</strong>
-      <button type="button" class="btn ghost" id="gotousers" style="font-size:12px;padding:4px 10px;margin-left:8px">Manage users</button>
-    </p>
+    <div class="admin-overview-bar">
+      <span id="usercountline"><strong>Customers</strong> —</span>
+      <button type="button" class="btn ghost" id="gotousers">Manage wallets</button>
+    </div>
     <div class="admin-stat-grid" id="stats"></div>
-    <div class="admin-panel" style="margin-top:16px"><h3 style="margin:0 0 12px">Recent orders</h3><div id="recent"></div></div>
+    <div class="admin-panel" style="margin-top:16px"><h3>Recent orders</h3><p class="lede" style="margin-bottom:12px">Latest activity across the storefront.</p><div id="recent"></div></div>
   </section>
 
   <section id="tab-orders" class="hidden">
     <div class="admin-panel">
-      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-        <label style="font-size:13px;color:var(--dim)">Filter</label>
-        <select id="filt" style="padding:8px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:inherit">
-          <option value="">All</option><option value="confirmed">Confirmed</option><option value="queued">Queued</option><option value="failed">Failed</option>
+      <h3>Orders</h3>
+      <p class="lede">Filter by status; Woolix credit cost uses $0.25/credit.</p>
+      <div class="admin-toolbar">
+        <select id="filt" aria-label="Order status">
+          <option value="">All statuses</option><option value="confirmed">Confirmed</option><option value="queued">Queued</option><option value="failed">Failed</option>
         </select>
-        <button type="button" class="btn ghost" id="reford" style="font-size:13px">Refresh</button>
+        <button type="button" class="btn ghost" id="reford">Refresh</button>
       </div>
-      <div id="ordtable-wrap" style="overflow:auto"></div>
+      <div id="ordtable-wrap"></div>
     </div>
   </section>
 
   <section id="tab-users" class="hidden">
-    <div id="woolixstrip" class="admin-woolix-banner"></div>
-    <div class="admin-split">
-      <div class="admin-panel">
-        <h3 style="margin:0 0 8px">Customer accounts</h3>
-        <p style="color:var(--dim);font-size:13px;margin:0 0 12px">Search by name or email, click a row, then add balance on the right.</p>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-          <input id="userq" placeholder="Search name or email…" style="flex:1;min-width:180px;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:inherit">
+    <div id="woolixstrip" class="admin-woolix-banner hidden"></div>
+    <div class="admin-users-layout">
+      <div class="admin-panel" style="margin-bottom:0">
+        <h3>Customers</h3>
+        <p class="lede">Select someone in the list — top up their FoodRun wallet on the right.</p>
+        <div class="admin-search">
+          <input id="userq" placeholder="Search name or email…" aria-label="Search customers">
           <button type="button" class="btn ghost" id="userref">Refresh</button>
         </div>
-        <div id="userlist" style="overflow:auto"></div>
+        <div id="userlist" class="admin-table-wrap"></div>
       </div>
-      <div class="admin-user-card" id="usercard">
-        <p style="color:var(--dim);font-size:13px;margin:0">Select a customer from the list</p>
-      </div>
+      <aside class="admin-wallet" id="usercard">
+        <div class="admin-wallet-empty">← Pick a customer to manage balance and view history.</div>
+      </aside>
     </div>
   </section>
 
@@ -209,7 +217,7 @@ async function loadStats(){
   renderWoolixStrip(w);
   const {orders}=await api("/api/admin/orders?limit=8");
   if(!orders.length)$("#recent").innerHTML="<p style='color:var(--dim)'>No orders yet.</p>";
-  else $("#recent").innerHTML=orderTable(orders);
+  else $("#recent").innerHTML=`<div class="admin-table-wrap">${orderTable(orders)}</div>`;
 }
 
 function woolixOrderCost(o){
@@ -223,6 +231,7 @@ function userLabel(u){
   if(nm&&nm.toLowerCase()!==u.email.toLowerCase())return nm;
   return u.email.split("@")[0];
 }
+function avatarLetter(u){return esc((userLabel(u)[0]||"?").toUpperCase());}
 function orderTable(rows){
   return `<table class="admin-table"><thead><tr>
     <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th>
@@ -252,26 +261,28 @@ function renderWoolixStrip(w){
   }
   el.classList.remove("hidden");
   el.innerHTML=`
-    <div class="admin-stat"><span>Woolix credits (est.)</span><b>${w.credits_remaining!=null?w.credits_remaining:"—"}</b>
-      <div class="hint">${w.credits_remaining_note||""}</div></div>
-    <div class="admin-stat"><span>Credits used (all time)</span><b>${w.total_credits_used??0}</b></div>
-    <div class="admin-stat"><span>Your Woolix cost</span><b>${moneyNum(w.total_woolix_usd)}</b>
-      <div class="hint">@ $${w.credit_usd_rate||0.25}/credit</div></div>
-    <div class="admin-stat"><span>Today (credits)</span><b>${w.credits_used_today??0}</b>
-      <div class="hint">${moneyNum(w.today_woolix_usd)} today</div></div>`;
+    <div class="metric accent"><span>Woolix credits left</span><b>${w.credits_remaining!=null?w.credits_remaining:"—"}</b>
+      <div class="hint">${esc(w.credits_remaining_note||"Updates after each order")}</div></div>
+    <div class="metric"><span>Credits used</span><b>${w.total_credits_used??0}</b><div class="hint">All time</div></div>
+    <div class="metric accent"><span>Your Woolix bill</span><b>${moneyNum(w.total_woolix_usd)}</b>
+      <div class="hint">$${w.credit_usd_rate||0.25} per credit</div></div>
+    <div class="metric"><span>Today</span><b>${w.credits_used_today??0} cr</b><div class="hint">${moneyNum(w.today_woolix_usd)}</div></div>`;
 }
 let selectedUserId=null;
 function userTable(rows){
-  if(!rows.length)return "<p style='color:var(--dim)'>No users yet — customers must register on the storefront first.</p>";
+  if(!rows.length)return "<p style='padding:24px;color:var(--dim);text-align:center'>No customers yet — they sign up on the storefront.</p>";
   return `<table class="admin-table"><thead><tr><th>Customer</th><th>Email</th><th>Balance</th><th>Joined</th></tr></thead><tbody>${
     rows.map(u=>{
       const on=u.id===selectedUserId?" on":"";
-      return `<tr class="row-select${on}" data-uid="${esc(u.id)}">
-      <td><strong>${esc(userLabel(u))}</strong></td>
-      <td>${esc(u.email)}</td><td><strong>${moneyNum(u.balance)}</strong></td>
-      <td>${fmtDt(u.created_at)}</td></tr>`;
+      return `<tr class="row-select${on}" data-uid="${u.id}">
+      <td><div class="admin-cell-user"><span class="admin-avatar">${avatarLetter(u)}</span><strong>${esc(userLabel(u))}</strong></div></td>
+      <td>${esc(u.email)}</td><td><strong style="color:var(--good)">${moneyNum(u.balance)}</strong></td>
+      <td style="color:var(--dim);font-size:12px">${fmtDt(u.created_at)}</td></tr>`;
     }).join("")
   }</tbody></table>`;
+}
+function walletEmpty(){
+  return '<div class="admin-wallet-empty">← Pick a customer to manage balance and view history.</div>';
 }
 function bindUserRows(){
   $("#userlist")?.querySelectorAll("tr[data-uid]").forEach(tr=>{
@@ -283,31 +294,36 @@ async function selectUser(id){
   bindUserRows();
   const card=$("#usercard");
   if(!card)return;
-  card.innerHTML='<p class="sub">Loading…</p>';
+  card.innerHTML='<div class="admin-wallet-empty">Loading…</div>';
   try{
     const {user}=await api("/api/admin/users/"+encodeURIComponent(id));
     const led=(user.ledger||[]).map(e=>{
       const sign=e.delta>=0?"+":"";
       return `<div class="led"><span>${fmtDt(e.at)} · ${esc(e.note||e.by)}</span><span class="${e.delta>=0?"good":""}">${sign}${moneyNum(e.delta)}</span></div>`;
-    }).join("")||'<p style="color:var(--dim);font-size:12px">No balance changes yet.</p>';
+    }).join("")||'<p style="color:var(--dim);font-size:12px;padding:8px 0;margin:0">No balance changes yet.</p>';
     card.innerHTML=`
-      <h4>${esc(userLabel(user))}</h4>
-      <div class="meta">${esc(user.email)}</div>
-      <div style="font-size:11px;color:var(--muted);text-transform:uppercase;font-weight:700">Store balance</div>
-      <div class="admin-balance-big">${moneyNum(user.balance)}</div>
-      <div class="admin-chip-row">
-        ${[10,25,50,100].map(a=>`<button type="button" data-amt="${a}">+$${a}</button>`).join("")}
+      <div class="admin-wallet-head">
+        <span class="admin-avatar">${avatarLetter(user)}</span>
+        <div class="who"><h4>${esc(userLabel(user))}</h4><div class="meta">${esc(user.email)}</div></div>
       </div>
-      <div class="field" style="margin-top:8px"><label>Custom amount ($)</label>
-        <input type="number" id="bcreditamt" step="0.01" placeholder="25.00"></div>
-      <div class="field"><label>Note</label><input id="bcreditnote" placeholder="Top-up"></div>
-      <button type="button" class="btn" id="bcreditsave" style="width:100%">Apply to balance</button>
-      <div class="admin-ledger">${led}</div>`;
+      <div class="admin-wallet-body">
+        <div class="admin-wallet-label">FoodRun wallet</div>
+        <div class="admin-balance-big">${moneyNum(user.balance)}</div>
+        <div class="admin-chip-row">
+          ${[10,25,50,100].map(a=>`<button type="button" data-amt="${a}">+$${a}</button>`).join("")}
+        </div>
+        <div class="field"><label>Custom amount</label>
+          <input type="number" id="bcreditamt" step="0.01" placeholder="25.00"></div>
+        <div class="field"><label>Note</label><input id="bcreditnote" placeholder="Top-up, refund, promo…"></div>
+        <button type="button" class="btn" id="bcreditsave">Apply to balance</button>
+        <div class="admin-ledger-title">History</div>
+        <div class="admin-ledger">${led}</div>
+      </div>`;
     card.querySelectorAll("[data-amt]").forEach(b=>b.onclick=()=>{
       $("#bcreditamt").value=b.dataset.amt;
     });
     $("#bcreditsave").onclick=()=>applyCredit(user.id);
-  }catch(e){card.innerHTML=`<p style="color:var(--warn)">${esc(e.message)}</p>`;}
+  }catch(e){card.innerHTML=`<div class="admin-wallet-empty" style="color:var(--bad)">${esc(e.message)}</div>`;}
 }
 async function applyCredit(userId){
   const amount=Number($("#bcreditamt")?.value);
@@ -331,7 +347,7 @@ async function loadUsers(){
     bindUserRows();
     if(!users?.length){
       selectedUserId=null;
-      $("#usercard").innerHTML='<p style="color:var(--dim);font-size:13px;margin:0">No customers yet.</p>';
+      $("#usercard").innerHTML=walletEmpty().replace("Pick a customer","No customers to show");
     }else if(!selectedUserId||!users.find(u=>u.id===selectedUserId)){
       selectedUserId=users[0].id;
       await selectUser(selectedUserId);
@@ -353,7 +369,7 @@ async function loadOrders(){
   const f=$("#filt").value;
   const q=f?`?status=${encodeURIComponent(f)}&limit=200`:"?limit=200";
   const {orders}=await api("/api/admin/orders"+q);
-  $("#ordtable-wrap").innerHTML=orders.length?orderTable(orders):"<p style='color:var(--dim)'>No matching orders.</p>";
+  $("#ordtable-wrap").innerHTML=orders.length?`<div class="admin-table-wrap">${orderTable(orders)}</div>`:"<p style='color:var(--dim)'>No matching orders.</p>";
 }
 $("#reford").onclick=loadOrders;
 $("#filt").onchange=loadOrders;
