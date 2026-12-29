@@ -1,0 +1,687 @@
+[
+  {
+    "slug": "7now",
+    "name": "7NOW · 7-Eleven",
+    "mark": "7E",
+    "domain": "7-eleven.com",
+    "grad": [
+      "#78be20",
+      "#00b140"
+    ],
+    "fulfill": [
+      "pickup",
+      "delivery"
+    ],
+    "min": 15,
+    "max": 50,
+    "flat4": true,
+    "card": true
+  },
+  {
+    "slug": "applebee",
+    "name": "Applebee",
+    "mark": "AP",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "applebees",
+    "name": "Applebees",
+    "mark": "AP",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "aspencreek",
+    "name": "Aspen Creek Grill",
+    "mark": "AC",
+    "domain": "aspencreekgrill.com",
+    "grad": [
+      "#b45309",
+      "#78350f"
+    ],
+    "fulfill": [
+      "curbside"
+    ],
+    "max": 100,
+    "curbside": true
+  },
+  {
+    "slug": "aspentap",
+    "name": "Aspen Tap House",
+    "mark": "AT",
+    "domain": "aspentaphouse.com",
+    "grad": [
+      "#a16207",
+      "#713f12"
+    ],
+    "fulfill": [
+      "curbside"
+    ],
+    "max": 100,
+    "curbside": true
+  },
+  {
+    "slug": "bahia",
+    "name": "Bahia Bowls",
+    "mark": "BB",
+    "domain": "bahiabowls.com",
+    "grad": [
+      "#f59e0b",
+      "#d97706"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 100
+  },
+  {
+    "slug": "bonefish",
+    "name": "Bonefish",
+    "mark": "BO",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "bonefishgrill",
+    "name": "Bonefishgrill",
+    "mark": "BO",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "californiapizzakitchen",
+    "name": "Californiapizzakitchen",
+    "mark": "CA",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "cj",
+    "name": "Carl's Jr.",
+    "mark": "CJ",
+    "domain": "carlsjr.com",
+    "grad": [
+      "#ffc72c",
+      "#c8102e"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 60
+  },
+  {
+    "slug": "carrabba",
+    "name": "Carrabba",
+    "mark": "CA",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "carrabbas",
+    "name": "Carrabbas",
+    "mark": "CA",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "carrabbasitalian",
+    "name": "Carrabbasitalian",
+    "mark": "CA",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "chilis",
+    "name": "Chili's",
+    "mark": "CH",
+    "domain": "chilis.com",
+    "grad": [
+      "#e31837",
+      "#8b0000"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 100
+  },
+  {
+    "slug": "chw",
+    "name": "Chw",
+    "mark": "CH",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "coopers",
+    "name": "Coopers",
+    "mark": "CO",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "coopershawk",
+    "name": "Coopershawk",
+    "mark": "CO",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "cpk",
+    "name": "Cpk",
+    "mark": "CP",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "daveandbusters",
+    "name": "Daveandbusters",
+    "mark": "DA",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "davebusters",
+    "name": "Davebusters",
+    "mark": "DA",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "dennys",
+    "name": "Denny's",
+    "mark": "DN",
+    "domain": "dennys.com",
+    "grad": [
+      "#ffc72c",
+      "#d62828"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 100,
+    "min": 5
+  },
+  {
+    "slug": "dnb",
+    "name": "Dnb",
+    "mark": "DN",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "fg",
+    "name": "Five Guys",
+    "mark": "FG",
+    "domain": "fiveguys.com",
+    "grad": [
+      "#d01b1b",
+      "#8a0f0f"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 90
+  },
+  {
+    "slug": "fleming",
+    "name": "Fleming",
+    "mark": "FL",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "flemings",
+    "name": "Flemings",
+    "mark": "FL",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "flemingssteakhouse",
+    "name": "Flemingssteakhouse",
+    "mark": "FL",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "flyingj",
+    "name": "Flyingj",
+    "mark": "FL",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "fridays",
+    "name": "Fridays",
+    "mark": "FR",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "hardees",
+    "name": "Hardee's",
+    "mark": "HR",
+    "domain": "hardees.com",
+    "grad": [
+      "#ffc72c",
+      "#c8102e"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 60
+  },
+  {
+    "slug": "mellowmushroom",
+    "name": "Mellow Mushroom",
+    "mark": "MM",
+    "domain": "mellowmushroom.com",
+    "grad": [
+      "#2d6a4f",
+      "#1b4332"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 100
+  },
+  {
+    "slug": "mendocino",
+    "name": "Mendocino Farms",
+    "mark": "MF",
+    "domain": "mendocinofarms.com",
+    "grad": [
+      "#15803d",
+      "#14532d"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 100,
+    "note": "Counter pickup"
+  },
+  {
+    "slug": "olgas",
+    "name": "Olga's Kitchen",
+    "mark": "OK",
+    "domain": "olgaskitchen.com",
+    "grad": [
+      "#008473",
+      "#00594e"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 100,
+    "note": "Counter pickup"
+  },
+  {
+    "slug": "outback",
+    "name": "Outback",
+    "mark": "OU",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "outbacksteakhouse",
+    "name": "Outbacksteakhouse",
+    "mark": "OU",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "peets",
+    "name": "Peet's Coffee",
+    "mark": "PC",
+    "domain": "peets.com",
+    "grad": [
+      "#632635",
+      "#3d1721"
+    ],
+    "fulfill": [
+      "pickup",
+      "delivery"
+    ],
+    "max": 200
+  },
+  {
+    "slug": "pf",
+    "name": "Pf",
+    "mark": "PF",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "pfchang",
+    "name": "Pfchang",
+    "mark": "PF",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "pfchangs",
+    "name": "Pfchangs",
+    "mark": "PF",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "pilot",
+    "name": "Pilot",
+    "mark": "PI",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "pilotflyingj",
+    "name": "Pilotflyingj",
+    "mark": "PI",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "rr",
+    "name": "Red Robin",
+    "mark": "RR",
+    "domain": "redrobin.com",
+    "grad": [
+      "#c8102e",
+      "#7a0a1c"
+    ],
+    "fulfill": [
+      "pickup",
+      "delivery"
+    ],
+    "max": 200
+  },
+  {
+    "slug": "sk",
+    "name": "Smoothie King",
+    "mark": "SK",
+    "domain": "smoothieking.com",
+    "grad": [
+      "#00a651",
+      "#007a3d"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 60
+  },
+  {
+    "slug": "tgi",
+    "name": "Tgi",
+    "mark": "TG",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "tgifridays",
+    "name": "Tgifridays",
+    "mark": "TG",
+    "domain": "",
+    "grad": [
+      "#ff7a45",
+      "#ffb347"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 200,
+    "autoAdded": true
+  },
+  {
+    "slug": "tsc",
+    "name": "Tropical Smoothie Cafe",
+    "mark": "TS",
+    "domain": "tropicalsmoothie.com",
+    "grad": [
+      "#00a651",
+      "#0077b6"
+    ],
+    "fulfill": [
+      "pickup",
+      "delivery"
+    ],
+    "max": 200
+  },
+  {
+    "slug": "ws",
+    "name": "Wingstop",
+    "mark": "WS",
+    "domain": "wingstop.com",
+    "grad": [
+      "#00a651",
+      "#006b3a"
+    ],
+    "fulfill": [
+      "pickup"
+    ],
+    "max": 60
+  }
+]

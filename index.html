@@ -1,0 +1,918 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="foodrun.css">
+</head>
+<body>
+
+<header>
+  <div class="hwrap">
+    <div class="logo">
+      <span class="lic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></span>
+      Food<span class="logo-accent">Run</span>
+    </div>
+    <nav class="steps" id="steps" aria-label="progress">
+      <span class="st on" data-s="1"><i>1</i>ZIP</span><span class="sconn on" data-s="1"></span>
+      <span class="st" data-s="2"><i>2</i>Restaurant</span><span class="sconn" data-s="2"></span>
+      <span class="st" data-s="3"><i>3</i>Store</span><span class="sconn" data-s="3"></span>
+      <span class="st" data-s="4"><i>4</i>Order</span>
+    </nav>
+    <div class="hactions">
+      <button class="cartpill" id="cartpill" type="button" title="View cart"><span class="cnt" id="cartcnt">0</span><span id="cartpillamt">$0.00</span></button>
+      <button class="keybtn hidden" id="keybtn" type="button">API key</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- STEP 1: zip -->
+  <section id="s-zip">
+    <div class="hero hero-zip">
+      <p class="hero-badge" id="kick">50% off</p>
+      <h1>What’s open near you?</h1>
+      <p class="hero-lead">Search by ZIP — pickup, delivery, and curbside where supported.</p>
+      <div class="zip-search">
+        <label class="zip-label" for="zipin">ZIP code</label>
+        <div class="zip-row">
+          <input id="zipin" inputmode="numeric" maxlength="5" placeholder="e.g. 95837" aria-label="ZIP code" autocomplete="postal-code">
+          <button class="btn zip-submit" type="button" id="zipgo">Search</button>
+        </div>
+      </div>
+      <p class="hero-meta"><strong id="brandcount">—</strong> restaurant brands available</p>
+    </div>
+  </section>
+
+  <!-- STEP 2: brands -->
+  <section id="s-brands" class="hidden">
+    <div class="backbar"><button class="back" data-back="zip">← New ZIP</button><span class="sub" style="margin:0" id="brandzip"></span></div>
+    <h2>Restaurants near <span id="brandzip2"></span></h2>
+    <p class="sub" id="brandhint">Pick a restaurant to see its nearby locations, hours, and pickup / delivery options.</p>
+    <div class="grid" id="brandgrid"></div>
+  </section>
+
+  <!-- STEP 3: stores -->
+  <section id="s-stores" class="hidden">
+    <div class="backbar"><button class="back" data-back="brands">← All restaurants</button><span class="sub" style="margin:0" id="storebrand"></span></div>
+    <h2 id="storehead">Locations</h2>
+    <p class="sub">Sorted by distance. Tap an open location to start an order.</p>
+    <div id="storelist"></div>
+  </section>
+
+  <!-- STEP 4: menu + cart -->
+  <section id="s-shop" class="hidden">
+    <div class="backbar">
+      <button class="back" data-back="stores">← Locations</button>
+      <strong id="shopstore"></strong>
+      <span class="sub" style="margin:0" id="shopmeta"></span>
+    </div>
+    <div class="shop">
+      <div class="menu-main">
+        <p class="cat-hint hidden" id="cathint"></p>
+        <div class="catbar" id="catbar"></div>
+        <div class="items" id="items"></div>
+      </div>
+      <aside class="cart" id="cartpanel" aria-label="cart">
+        <h3>Your cart <span class="n hidden" id="cartn2">0</span></h3>
+        <div class="modetoggle" id="modetoggle"></div>
+        <div id="cartlines"></div>
+        <div class="capwrap">
+          <div class="capbar"><i id="capfill" style="width:0%"></i></div>
+          <div class="caplbl"><span id="capnow">$0.00</span><span id="capmax"></span></div>
+        </div>
+        <div class="totals" id="carttotals"></div>
+        <button class="btn" id="reviewbtn" style="width:100%" disabled>Review order</button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- STEP 5: tracking -->
+  <section id="s-track" class="hidden">
+    <div class="track" id="trackbox"></div>
+  </section>
+</main>
+
+<div class="mobcart" id="mobcart">
+  <div class="mobcart-inner">
+    <button type="button" class="mobcart-info" id="mobcarttap"><span class="mobcart-cnt" id="mobcartcnt">0</span><span>Cart · <strong id="mobcartamt">$0.00</strong></span></button>
+    <button type="button" class="btn mobcart-cta" id="mobreview" disabled>Checkout</button>
+  </div>
+</div>
+<div id="toast" class="hidden"></div>
+
+<!-- modal -->
+<div class="veil hidden" id="veil"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+
+<!-- shared store config (created by the Admin panel → Export config) -->
+<script src="foodrun.config.js"></script>
+
+<script>
+"use strict";
+/* ============ data from the Food Pickup API docs ============ */
+const BASE_DEFAULT = "https://woolix.net";
+let BRANDS = [];
+let brandBySlug = {};
+function setBrands(list){
+  BRANDS.length=0;
+  (list||[]).forEach(b=>BRANDS.push(b));
+  brandBySlug=Object.fromEntries(BRANDS.map(b=>[b.slug,b]));
+}
+function loadBrands(){
+  return fetch("/api/brands").then(r=>r.ok?r.json():null).then(list=>{
+    if(list&&list.length)setBrands(list);
+    rebuildBrands();
+    const bc=$("#brandcount");if(bc)bc.textContent=BRANDS.length;
+  }).catch(()=>{});
+}
+let DEMO = /[?&#]demo\b/.test(location.search+" "+decodeURIComponent(location.hash));
+const DEMO_STORES = [{id:"121996",name:"Five Guys Bay Ridge",addr:"430 86th St",city:"Brooklyn",state:"NY",zip:"11209",
+  distance:0.9,pickup_available:true,can_deliver:false,is_open_now:true,pickup_available_time:"10:30 AM – 11:00 PM"},
+ {id:"121997",name:"Five Guys Downtown",addr:"1 Main St",city:"Brooklyn",state:"NY",zip:"11201",
+  distance:2.4,pickup_available:true,can_deliver:true,supports_dispatch:true,minimum_delivery_order:15,
+  is_open_now:true,pickup_available_time:"10:30 AM – 11:00 PM"}];
+const DEMO_MENU = {brand:"fiveguys",store_id:"121996",store_name:"Five Guys Bay Ridge",
+  categories:[{name:"Dogs & Burgers",slug:"dogs-burgers",item_count:3},{name:"Sides",slug:"sides",item_count:2}],
+  items:[
+   {product_id:"33175329",name:"Little Hamburger",description:"A smaller version of our classic burger.",cost:8.99,calories:"540",category:"Dogs & Burgers",category_slug:"dogs-burgers"},
+   {product_id:"33175330",name:"Classic Cheeseburger",description:"Our classic burger with American cheese.",cost:11.49,calories:"760",category:"Dogs & Burgers",category_slug:"dogs-burgers"},
+   {product_id:"33175331",name:"Peanut Blast",description:"Vanilla soft serve topped with roasted salted peanuts.",cost:7.29,calories:"680",category:"Sides",category_slug:"sides"},
+   {product_id:"33175332",name:"Loaded Cheese Fries",description:"Fries loaded with cheese, bacon and sour cream.",cost:9.99,calories:"890",category:"Sides",category_slug:"sides"},
+   {product_id:"33175333",name:"Milkshake — Chocolate",description:"Hand-spun chocolate milkshake.",cost:8.49,calories:"720",category:"Sides",category_slug:"sides"}
+  ]};
+
+/* ============ state ============ */
+const S = {
+  zip:"", brand:null, store:null, stores:[], menu:null, cat:"all",
+  avail:{},                      // slug -> stores available at S.zip
+  mode:"pickup",                 // pickup | delivery | curbside
+  cart:[],                       // {product_id,name,cost,qty,choice_ids,choices,labels}
+  job:null, pollTimer:null, quoteTimer:null, modCache:{},
+  feeQuote:null,                 // tax / delivery from Woolix preview (pass-through to customer)
+  payMethod:"crypto", lastPayment:null,
+};
+const $ = s=>document.querySelector(s);
+const esc = s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const attrUrl = u=>String(u??"").replace(/[\s"'<>]/g,"");
+const money = n=>"$"+(Number(n)||0).toFixed(2);
+const round2 = n=>Math.round((Number(n)||0)*100)/100;
+
+/* ============ config: foodrun.config.js + server /api/store-config (no admin on customer site) ============ */
+const FR_CFG = window.FR_CONFIG||{};
+let USE_PROXY = false;
+function normalizeBrand(b){
+  if(!b)return null;
+  const slug=String(b.slug||"").trim().toLowerCase();
+  const name=String(b.name||"").trim()||slug;
+  if(!slug||!name)return null;
+  const fulfill=(Array.isArray(b.fulfill)?b.fulfill:String(b.fulfill||"pickup").split(",")).map(s=>s.trim()).filter(Boolean);
+  return {slug,name,
+    mark:(b.mark||name.replace(/[^A-Za-z0-9 ]/g,"").trim().slice(0,2)).toUpperCase(),
+    domain:String(b.domain||"").trim(),
+    grad:Array.isArray(b.grad)&&b.grad.length===2?b.grad:["#ff7a45","#ffb347"],
+    fulfill:fulfill.length?fulfill:["pickup"],
+    min:b.min?+b.min:null,max:b.max?+b.max:200,
+    flat4:!!b.flat4,card:!!b.card,curbside:fulfill.includes("curbside"),note:b.note||""};
+}
+function rebuildBrands(){
+  const map=new Map(BRANDS.map(b=>[b.slug,b]));
+  [...(FR_CFG.brands||[])].forEach(raw=>{const b=normalizeBrand(raw);if(b)map.set(b.slug,b)});
+  BRANDS.length=0;map.forEach(b=>BRANDS.push(b));
+  brandBySlug=Object.fromEntries(BRANDS.map(b=>[b.slug,b]));
+}
+const discountPct = ()=>(FR_CFG.discount!=null?FR_CFG.discount:50);
+function overrides(){return FR_CFG.overrides||{}}
+function sharedKey(){return FR_CFG.key||""}
+function loadRemoteConfig(){
+  return fetch("/api/health").then(r=>r.ok?r.json():null).then(h=>{
+    if(h&&h.proxy)USE_PROXY=true;
+  }).catch(()=>{}).then(()=>fetch("/api/store-config").then(r=>r.ok?r.json():null)).then(c=>{
+    if(!c)return;
+    if(c.useProxy)USE_PROXY=true;
+    if(c.discount!=null)FR_CFG.discount=c.discount;
+    if(c.overrides)FR_CFG.overrides=c.overrides;
+    if(c.brands)FR_CFG.brands=c.brands;
+    if(c.payments)FR_CFG.payments=c.payments;
+    rebuildBrands();refreshPricing();syncKeyBtn();
+  }).catch(()=>{});
+}
+function logOrder(row){
+  fetch("/api/orders/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(row)}).catch(()=>{});
+}
+// customer-facing retail price for a menu item: override wins, else menu cost × (1 − discount)
+function retailOf(it){
+  const o=overrides()[S.brand.slug+":"+it.product_id];
+  if(o!=null)return round2(o);
+  return round2((Number(it.cost)||0)*(1-discountPct()/100));
+}
+// the normal price shown on the menu: per-item override if set, otherwise the menu price
+function menuPriceOf(it){
+  const o=overrides()[S.brand.slug+":"+it.product_id];
+  return o!=null?round2(o):Number(it.cost)||0;
+}
+const store = {
+  get key(){if(USE_PROXY)return "";return localStorage.getItem("fr_key")||sharedKey()},
+  set key(v){localStorage.setItem("fr_key",v||"")},
+  get base(){if(USE_PROXY)return location.origin+"/api/proxy";return localStorage.getItem("fr_base")||BASE_DEFAULT},
+};
+
+/* ============ helpers ============ */
+let toastT;
+function toast(msg,err){const t=$("#toast");t.textContent=msg;t.className=err?"err":"";clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add("hidden"),err?5000:2600);}
+function api(path,opts={}){
+  const h={"Accept":"application/json"};
+  if(store.key)h.Authorization="Bearer "+store.key;
+  if(opts.body)h["Content-Type"]="application/json";
+  return fetch(store.base+path,{method:opts.method||"GET",headers:h,body:opts.body?JSON.stringify(opts.body):undefined})
+    .then(async r=>{
+      let d=null;try{d=await r.json()}catch{}
+      if(!r.ok){const e=new Error((d&&(d.error||d.message))||("HTTP "+r.status));e.code=d&&d.code;e.status=r.status;throw e;}
+      return d;
+    });
+}
+const MENU_CHUNK=36;
+const ZIP_PROBE_CONCURRENCY=8;
+async function mapPool(list,limit,fn){
+  const out=new Array(list.length);let i=0;
+  const run=async()=>{while(i<list.length){const j=i++;out[j]=await fn(list[j],j);}};
+  await Promise.all(Array.from({length:Math.min(limit,list.length)},run));
+  return out;
+}
+function pickDefaultCategory(menu){
+  const items=menu?.items||[], cats=menu?.categories||[];
+  if(items.length<=48)return "all";
+  const fresh=cats.find(c=>/fresh|food|meal/i.test(c.name||""));
+  return (fresh||cats[0])?.slug||"all";
+}
+function menuCacheKey(brandSlug,storeId){return "fr_menu_"+brandSlug+"_"+storeId;}
+function setStep(n){
+  document.body.classList.toggle("on-menu",n===4);
+  document.body.dataset.step=String(n);
+  document.querySelectorAll(".steps .st,.steps .sconn").forEach(el=>{
+    el.classList.toggle("on",Number(el.dataset.s)<n);
+  });
+  document.querySelectorAll(".steps .st").forEach(el=>{
+    el.classList.toggle("on",Number(el.dataset.s)===n);
+  });
+  ["s-zip","s-brands","s-stores","s-shop","s-track"].forEach((id,i)=>{
+    const sec=$("#"+id);
+    sec.classList.toggle("hidden",i!==n-1);
+    if(i===n-1){sec.classList.remove("fadein");void sec.offsetWidth;sec.classList.add("fadein");}
+  });
+  const _mob=$("#mobcart");if(_mob&&n!==4)_mob.classList.remove("on");window.scrollTo({top:0});
+}
+function cartSubtotal(){return S.cart.reduce((a,l)=>a+l.cost*l.qty,0)}          // menu cost (what the restaurant charges / API validates)
+function cartRetailTotal(){return S.cart.reduce((a,l)=>a+(l.retail!=null?l.retail:l.cost)*l.qty,0)}  // customer-facing total
+function payCfg(){return FR_CFG.payments||{}}
+function messageServiceFee(){const n=Number(payCfg().messageFee);return Number.isFinite(n)?n:1}
+function checkoutServiceFee(){return S.payMethod==="message"?messageServiceFee():0}
+function passThroughFees(){
+  const f=S.feeQuote||{};
+  return round2((Number(f.tax)||0)+(Number(f.delivery_fee)||0)+(Number(f.service_fees)||0)+(Number(f.tip)||0));
+}
+function customerCheckoutTotal(){return round2(cartRetailTotal()+passThroughFees()+checkoutServiceFee())}
+function applyPreviewQuote(q){
+  if(!q)return;
+  S.feeQuote={
+    tax:q.tax!=null?Number(q.tax):0,
+    delivery_fee:q.delivery_fee!=null?Number(q.delivery_fee):0,
+    service_fees:q.service_fees!=null?Number(q.service_fees):0,
+    tip:q.tip!=null?Number(q.tip):0,
+    api_subtotal:q.subtotal!=null?Number(q.subtotal):null,
+  };
+}
+function checkoutBreakdownHtml(){
+  const dispSub=S.cart.reduce((a,l)=>a+(l.menu!=null?l.menu:l.cost)*l.qty,0);
+  const disc=round2(dispSub-cartRetailTotal());
+  const f=S.feeQuote||{};
+  let h=`<div class="estrow"><span>Menu subtotal</span><span>${money(dispSub)}</span></div>`;
+  if(disc>0)h+=`<div class="estrow"><span>${discountPct()}% off food</span><span class="good">−${money(disc)}</span></div>`;
+  h+=`<div class="estrow"><span>Food total</span><span>${money(cartRetailTotal())}</span></div>`;
+  if(f.tax)h+=`<div class="estrow"><span>Tax</span><span>${money(f.tax)}</span></div>`;
+  if(f.delivery_fee)h+=`<div class="estrow"><span>Delivery fee</span><span>${money(f.delivery_fee)}</span></div>`;
+  if(f.service_fees)h+=`<div class="estrow"><span>Service fees</span><span>${money(f.service_fees)}</span></div>`;
+  if(f.tip)h+=`<div class="estrow"><span>Tip</span><span>${money(f.tip)}</span></div>`;
+  if(S.payMethod==="message")h+=`<div class="estrow"><span>Placement fee</span><span>${money(messageServiceFee())}</span></div>`;
+  h+=`<div class="estrow total"><span>You pay</span><span>${money(customerCheckoutTotal())}</span></div>`;
+  return h;
+}
+function runAutoQuote(collect, onDone){
+  const est=$("#estbox");
+  let p;
+  try{p=collect();}catch(e){return;}
+  if(S.mode==="delivery"){
+    const a=p.delivery_address||{};
+    if(!a.street||!a.city||!a.zip){
+      S.feeQuote=null;
+      refreshCheckoutSheetTotals();
+      if(est)est.innerHTML='<p class="payhint">Enter street, city & ZIP for tax & delivery fees.</p>';
+      if(onDone)onDone();
+      return;
+    }
+    if(!/^\d{10}$/.test(p.phone||"")){
+      if(est)est.innerHTML='<p class="payhint">Enter a 10-digit phone for delivery quote.</p>';
+      if(onDone)onDone();
+      return;
+    }
+  }
+  if(est)est.innerHTML='<p class="empty">Calculating tax & fees…</p>';
+  return api("/food/api/v1/preview",{method:"POST",body:p})
+    .then(q=>{
+      applyPreviewQuote(q);
+      refreshCheckoutSheetTotals();
+      if(est){
+        let h="";
+        if(q.ready_time)h=`<p class="payhint">Ready: ${esc(q.ready_time)}</p>`;
+        est.innerHTML=h;
+      }
+      if(onDone)onDone();
+    })
+    .catch(e=>{
+      S.feeQuote=null;
+      refreshCheckoutSheetTotals();
+      if(est)est.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;
+      if(onDone)onDone();
+    });
+}
+function bindQuoteRefresh(collect, onDone){
+  const tick=()=>{clearTimeout(S.quoteTimer);S.quoteTimer=setTimeout(()=>runAutoQuote(collect,onDone),450);};
+  ["dstreet","dcity","dstate","dzip","dphone","dtip","ptime","pname"].forEach(id=>{
+    const el=$("#"+id);
+    if(el){el.addEventListener("input",tick);el.addEventListener("change",tick);}
+  });
+}
+function refreshCheckoutSheetTotals(){
+  const box=$("#chkbreak");if(box)box.innerHTML=checkoutBreakdownHtml();
+  const tot=$("#paytotal");if(tot)tot.textContent=money(customerCheckoutTotal());
+  const fe=$("#feerow");if(fe)fe.classList.toggle("hidden",S.payMethod!=="message");
+}
+function itemsSummary(){return S.cart.map(l=>`${l.qty}× ${l.name}`).join(", ")}
+async function copyText(t){
+  try{await navigator.clipboard.writeText(t);toast("Copied");}
+  catch{toast("Copy failed",1)}
+}
+function brandCartInfo(){return brandBySlug[S.brand.slug]}
+function creditsEstimate(){
+  const b=brandCartInfo(), sub=cartSubtotal();
+  if(b.flat4) return sub>0?4:0;
+  return sub>0?Math.max(2,Math.round(sub*0.8)):0;
+}
+function deliveryCapable(st){return st&&(st.can_deliver||st.supports_dispatch)}
+const gradCss = b=>`--bgrad:linear-gradient(120deg,${b.grad[0]},${b.grad[1]})`;
+
+/* ============ API key modal ============ */
+function openKey(){
+  sheet(`<h3>API key</h3><p class="sub" style="margin:4px 0 10px">Paste your order-API key. Stored only in this browser.</p>
+    <div class="field"><label>Key (starts with dda_)</label><input id="keyin" value="${esc(store.key)}" placeholder="dda_..."></div>
+    <div class="field"><label>API base URL</label><input id="basein" value="${esc(store.base)}"></div>
+    <button class="btn" id="keysav" style="width:100%;margin-top:8px">Save</button>`,
+    ()=>{$("#keysav").onclick=()=>{store.key=$("#keyin").value.trim();localStorage.setItem("fr_base",$("#basein").value.trim()||BASE_DEFAULT);closeSheet();syncKeyBtn();toast("Saved");}});
+}
+function syncKeyBtn(){
+  if(USE_PROXY){$("#keybtn").classList.add("hidden");return;}
+  $("#keybtn").classList.toggle("hidden",!!store.key||!!sharedKey());
+}
+
+/* ============ modal plumbing ============ */
+function sheet(html,onReady){
+  const v=$("#veil"),sh=$("#sheet");
+  sh.innerHTML=`<button class="x" aria-label="close">✕</button>`+html;
+  v.classList.remove("hidden");
+  sh.querySelector(".x").onclick=closeSheet;
+  if(onReady)onReady();
+}
+function closeSheet(){$("#veil").classList.add("hidden");$("#sheet").innerHTML="";}
+$("#veil").addEventListener("click",e=>{if(e.target.id==="veil")closeSheet()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#veil").classList.contains("hidden"))closeSheet()});
+
+/* ============ step 1: zip — only brands available at this ZIP are shown ============ */
+$("#zipgo").onclick=()=>{
+  const z=$("#zipin").value.trim();
+  if(!/^\d{5}$/.test(z)){toast("Enter a 5-digit US ZIP code",1);return}
+  if(!USE_PROXY&&!store.key){openKey();toast("Add your API key first",1);return}
+  S.zip=z;S.avail={};
+  $("#brandzip").textContent="ZIP "+z;$("#brandzip2").textContent=z;
+  $("#brandhint").textContent="Checking which restaurants are available near "+z+"…";
+  $("#brandgrid").innerHTML='<div class="skel" style="height:160px"></div>'.repeat(6);
+  setStep(2);
+  if(DEMO){S.avail={fg:DEMO_STORES};renderBrands();return}
+  mapPool(BRANDS,ZIP_PROBE_CONCURRENCY,b=>
+    api(`/${b.slug}/api/v1/stores?zip=${encodeURIComponent(z)}&limit=8`)
+      .then(d=>({slug:b.slug,stores:(d&&d.stores)||[]}))
+      .catch(()=>({slug:b.slug,stores:[]}))
+  ).then(rs=>{
+    rs.forEach(r=>{if(r.stores.length)S.avail[r.slug]=r.stores});
+    renderBrands();
+  });
+};
+$("#zipin").addEventListener("keydown",e=>{if(e.key==="Enter")$("#zipgo").click()});
+$("#keybtn").onclick=openKey;
+
+function refreshPricing(){
+  $("#kick").textContent=(100-discountPct())+"% off food";
+  const bc=$("#brandcount");if(bc)bc.textContent=BRANDS.length;
+  if(S.menu)renderItems();
+  if(S.cart.length){S.cart.forEach(l=>{const it=findItem(l.product_id);if(it){l.menu=menuPriceOf(it);l.retail=retailOf(it)}});renderCart();}
+}
+$("#cartpill").onclick=()=>{if(!$("#s-shop").classList.contains("hidden"))$("#cartpanel").scrollIntoView({behavior:"smooth",block:"start"})};
+$("#mobcarttap").onclick=()=>$("#cartpanel").scrollIntoView({behavior:"smooth",block:"center"});
+$("#mobreview").onclick=()=>$("#reviewbtn").click();
+
+/* ============ step 2: brands (only available at this ZIP) ============ */
+function renderBrands(){
+  $("#brandzip").textContent="ZIP "+S.zip;$("#brandzip2").textContent=S.zip;
+  const avail=BRANDS.filter(b=>(S.avail||{})[b.slug]);
+  if(!avail.length){
+    $("#brandhint").textContent="No restaurants found near this ZIP — try another code.";
+    $("#brandgrid").innerHTML="";
+    return;
+  }
+  $("#brandhint").textContent=`${avail.length} restaurant${avail.length>1?"s":""} available near ${S.zip}. Pick one to see its locations.`;
+  $("#brandgrid").innerHTML=avail.map(b=>`
+    <button class="brand" data-slug="${b.slug}" style="${gradCss(b)}">
+      <div class="top">
+        <div class="mark">${esc(b.mark)}${b.domain?`<img class="blogo" src="https://www.google.com/s2/favicons?domain=${b.domain}&sz=128" alt="" onerror="this.remove()">`:""}</div>
+        <div><h3>${esc(b.name)}</h3></div>
+        <span class="go" aria-hidden="true">→</span>
+      </div>
+      <div class="chips" style="margin-top:14px">
+        <span class="chip deal">${b.slug==="7now"?"$10 off orders $15+":discountPct()+"% off menu"}</span>
+        ${b.fulfill.map(f=>`<span class="chip ${f}">${f==="pickup"?"Pickup":f==="delivery"?"Delivery":"Curbside"}</span>`).join("")}
+        <span class="chip limit">${b.min?money(b.min)+" min · ":""}${money(b.max)} max cart</span>
+        ${b.note?`<span class="chip">${esc(b.note)}</span>`:""}
+      </div>
+    </button>`).join("");
+  $("#brandgrid").querySelectorAll(".brand").forEach(el=>el.onclick=()=>loadStores(el.dataset.slug));
+}
+
+/* ============ step 3: stores ============ */
+function loadStores(slug){
+  S.brand=brandBySlug[slug];S.stores=[];S.cart=[];S.mode=S.brand.fulfill[0];
+  $("#storebrand").textContent=S.brand.name;
+  $("#storehead").textContent=S.brand.name+" near "+S.zip;
+  $("#storelist").innerHTML=Array(4).fill('<div class="skel"></div>').join("");
+  setStep(3);
+  const cached=(S.avail||{})[slug];
+  if(cached){S.stores=cached;renderStores();return}
+  api(`/${slug}/api/v1/stores?zip=${encodeURIComponent(S.zip)}&limit=8`)
+    .then(d=>{S.stores=(DEMO&&slug==="fg")?(DEMO_STORES):(d.stores||[]);S.avail[slug]=S.stores;renderStores()})
+    .catch(e=>{if(DEMO&&slug==="fg"){S.stores=DEMO_STORES;renderStores();return}
+      $("#storelist").innerHTML=`<p class="empty">${esc(e.message)}${e.status===401?" — check your API key":""}</p>`});
+}
+function renderStores(){
+  if(!S.stores.length){$("#storelist").innerHTML='<p class="empty">No open locations found near this ZIP.</p>';return}
+  $("#storelist").innerHTML=S.stores.map((st,i)=>{
+    const open=st.is_open_now||st.has_open_status;
+    const chips=[];
+    if(st.pickup_available!==false)chips.push('<span class="chip pickup">Pickup</span>');
+    if(deliveryCapable(st))chips.push('<span class="chip delivery">Delivery</span>');
+    if(S.brand.curbside)chips.push('<span class="chip curbside">Curbside</span>');
+    if(st.minimum_delivery_order)chips.push(`<span class="chip">$${st.minimum_delivery_order} delivery min</span>`);
+    return `<button class="storecard" data-i="${i}" style="${gradCss(S.brand)}" ${open?"":"disabled"}>
+      <div class="row1"><h3>${esc(st.name)}</h3><span class="dist">${st.distance!=null?st.distance.toFixed(1)+" mi":""}</span></div>
+      <p class="addr">${esc([st.addr,st.city,st.state,st.zip].filter(Boolean).join(", "))}</p>
+      <div class="open ${open?"yes":"no"}">${open?"Open now":"Closed"}${st.pickup_available_time?` <span class="hours">· ${esc(st.pickup_available_time)}</span>`:""}</div>
+      <div class="chips">${chips.join("")}</div>
+    </button>`;
+  }).join("");
+  $("#storelist").querySelectorAll(".storecard:not([disabled])").forEach(el=>el.onclick=()=>openShop(S.stores[+el.dataset.i]));
+}
+
+/* ============ step 4: menu + cart ============ */
+function applyMenu(d){
+  S.menu=(DEMO&&S.brand.slug==="fg")?DEMO_MENU:d;
+  S.cat=pickDefaultCategory(S.menu);
+  S.menuShow=MENU_CHUNK;
+  renderCats();renderItems();
+}
+function openShop(st){
+  S.store=st;S.menu=null;S.cat="all";S.menuShow=MENU_CHUNK;S.cart=S.cart&&S.cart.length?S.cart:[];
+  S.feeQuote=null;
+  S.mode=S.brand.fulfill[0];
+  if(S.brand.curbside)S.mode="curbside";
+  else if(deliveryCapable(st)&&S.brand.fulfill.includes("delivery"))S.mode="pickup";
+  $("#shopstore").textContent=st.name;
+  $("#shopmeta").textContent=[st.addr,st.city].filter(Boolean).join(", ");
+  const _hint=$("#cathint");if(_hint){_hint.textContent="";_hint.classList.add("hidden");}
+  $("#catbar").innerHTML="";$("#items").innerHTML='<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
+  setStep(4);renderCart();
+  const ck=menuCacheKey(S.brand.slug,st.id);
+  try{const raw=sessionStorage.getItem(ck);if(raw){applyMenu(JSON.parse(raw));}}catch{}
+  if(S.menu){return}
+  api(`/${S.brand.slug}/api/v1/menu?store_id=${encodeURIComponent(st.id)}`)
+    .then(d=>{
+      try{sessionStorage.setItem(ck,JSON.stringify(d));}catch{}
+      applyMenu(d);
+    })
+    .catch(e=>{if(DEMO&&S.brand.slug==="fg"){applyMenu(DEMO_MENU);return}
+      $("#items").innerHTML=`<p class="empty">${esc(e.message)}</p>`});
+}
+function renderCats(){
+  const cats=S.menu.categories||[];
+  const total=(S.menu.items||[]).length;
+  const hintEl=$("#cathint");
+  if(hintEl){
+    if(total>48){
+      hintEl.textContent=`Pick a category · ${total.toLocaleString()} items in this menu`;
+      hintEl.classList.remove("hidden");
+    }else{hintEl.textContent="";hintEl.classList.add("hidden");}
+  }
+  $("#catbar").innerHTML=`<button type="button" class="cat" data-c="all">All · ${total}</button>`+
+    cats.map(c=>`<button type="button" class="cat" data-c="${esc(c.slug)}">${esc(c.name)} · ${c.item_count}</button>`).join("");
+  $("#catbar").querySelectorAll(".cat").forEach(b=>b.classList.toggle("on",b.dataset.c===S.cat));
+  $("#catbar").querySelectorAll(".cat").forEach(b=>b.onclick=()=>{
+    S.cat=b.dataset.c;S.menuShow=MENU_CHUNK;
+    $("#catbar").querySelectorAll(".cat").forEach(x=>x.classList.toggle("on",x===b));
+    renderItems();
+  });
+}
+function filteredMenuItems(){
+  let items=(S.menu?.items||[]);
+  if(S.cat!=="all")items=items.filter(it=>(it.category_slug||"")===S.cat);
+  return items;
+}
+function renderItems(){
+  const all=filteredMenuItems();
+  const items=all.slice(0,S.menuShow||MENU_CHUNK);
+  if(!all.length){$("#items").innerHTML='<p class="empty">No items in this category.</p>';return}
+  const more=all.length>items.length;
+  $("#items").innerHTML=items.map(it=>{
+    const mp=menuPriceOf(it);
+    const img=it.image_url
+      ?`<img src="${attrUrl(it.image_url)}" alt="" loading="lazy" decoding="async" width="320" height="200">`
+      :"";
+    return `
+    <div class="item">
+      <div class="img">
+        ${img}<div class="ph">${it.image_url?"":esc(it.name.trim()[0]||"?")}</div>
+        ${it.calories?`<span class="kcal">${esc(it.calories)} cal</span>`:""}
+      </div>
+      <div class="body">
+        <h4>${esc(it.name)}</h4>
+        <div class="desc">${esc(it.description||"")}</div>
+        <div class="foot">
+          <span class="price">${money(mp)}</span>
+          <button class="addbtn" data-pid="${esc(it.product_id)}" aria-label="Add ${esc(it.name)} to cart">+</button>
+        </div>
+      </div>
+    </div>`;
+  }).join("")+(more?`<button type="button" class="btn ghost menu-more" id="moremenu">Load ${Math.min(MENU_CHUNK,all.length-items.length)} more (${all.length-items.length} left)</button>`:"");
+  $("#items").querySelectorAll(".addbtn").forEach(b=>b.onclick=()=>addToCart(b));
+  const moreBtn=$("#moremenu");if(moreBtn)moreBtn.onclick=()=>{S.menuShow=(S.menuShow||MENU_CHUNK)+MENU_CHUNK;renderItems();};
+}
+function findItem(pid){return (S.menu.items||[]).find(i=>String(i.product_id)===String(pid))}
+
+function addToCart(btn){
+  const pid=btn.dataset.pid, it=findItem(pid);if(!it)return;
+  btn.disabled=true;btn.classList.add("busy");btn.textContent="…";
+  const key=S.brand.slug+":"+pid;
+  const run=groups=>{btn.disabled=false;btn.classList.remove("busy");btn.classList.add("done");btn.textContent="✓";
+    setTimeout(()=>{btn.classList.remove("done");btn.textContent="+";},700);
+    applyModifiers(it,groups||[]);};
+  if(S.modCache[key]!=null){run(S.modCache[key]);return}
+  api(`/${S.brand.slug}/api/v1/modifiers?product_id=${encodeURIComponent(pid)}&store_id=${encodeURIComponent(S.store.id)}`)
+    .then(d=>{
+      const groups=(d&&(d.groups||d.modifier_groups))||[];
+      S.modCache[key]=groups;run(groups);
+    })
+    .catch(()=>{S.modCache[key]=[];run([])});
+}
+function applyModifiers(it,groups){
+  if(!groups.length){pushLine(it,[]);toast(it.name+" added");return}
+  let html=`<h3>${esc(it.name)}</h3><p class="sub" style="margin:2px 0 6px">${money(menuPriceOf(it))} · choose options</p>`;
+  groups.forEach((g,gi)=>{
+    const opts=g.options||g.choices||[];
+    const maxN=Number(g.max_selectable||g.max_choice_qty||1);
+    html+=`<div class="grp"><div class="gname">${esc(g.description||g.name||("Options"))} ${g.mandatory?"<small>required</small>":`<small>up to ${maxN}</small>`}</div>`;
+    opts.forEach(o=>{
+      const id=o.choice_id!=null?o.choice_id:o.option_id;
+      html+=`<label class="opt"><input type="${maxN===1?"radio":"checkbox"}" name="g${gi}" value="${gi}:${esc(id)}">
+        <span>${esc(o.label||o.name||id)}${o.price>0?` <small>(${money(o.price)})</small>`:""}</span></label>`;
+    });
+    html+="</div>";
+  });
+  html+=`<button class="btn" id="modadd" style="width:100%">Add to cart</button>`;
+  sheet(html,()=>{
+    $("#modadd").onclick=()=>{
+      const sel={choice_ids:[],choices:[]},labels=[];
+      $("#sheet").querySelectorAll(".opt input:checked").forEach(inp=>{
+        const [gi,id]=inp.value.split(":");const g=groups[+gi];
+        const o=(g.options||g.choices||[]).find(x=>String(x.choice_id??x.option_id)===id);
+        labels.push(o?(o.label||o.name):id);
+        if(String(id).match(/^\d+$/))sel.choice_ids.push(Number(id));
+        else sel.choices.push({option_id:String(id),group_id:g.id});
+      });
+      pushLine(it,sel,labels);closeSheet();toast(it.name+" added");
+    };
+  });
+}
+function pushLine(it,sel,labels){
+  const ex=S.cart.find(l=>l.product_id===String(it.product_id)&&JSON.stringify(l.choice_ids||[])===JSON.stringify(sel.choice_ids||[])&&JSON.stringify(l.choices||[])===JSON.stringify(sel.choices||[]));
+  if(ex)ex.qty++;
+  else S.cart.push({product_id:String(it.product_id),name:it.name,cost:Number(it.cost)||0,menu:menuPriceOf(it),retail:retailOf(it),qty:1,
+    choice_ids:sel.choice_ids||[],choices:sel.choices||[],labels:labels||[]});
+  renderCart();
+}
+function changeQty(i,d){
+  const l=S.cart[i];if(!l)return;
+  l.qty+=d;if(l.qty<=0)S.cart.splice(i,1);
+  renderCart();
+}
+const BAG=`<svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`;
+function renderCart(){
+  // mode toggle
+  const b=brandCartInfo(),st=S.store;
+  const canDel=deliveryCapable(st)&&b.fulfill.includes("delivery");
+  const modes=[];
+  if(b.curbside)modes.push(["curbside","Curbside"]);
+  else{modes.push(["pickup","Pickup"]);if(canDel)modes.push(["delivery","Delivery"]);}
+  $("#modetoggle").innerHTML=modes.map(([m,l])=>`<button data-m="${m}" class="${S.mode===m?"on":""}">${l}</button>`).join("");
+  $("#modetoggle").querySelectorAll("button").forEach(x=>x.onclick=()=>{S.mode=x.dataset.m;renderCart()});
+
+  // lines
+  const qtyTotal=S.cart.reduce((a,l)=>a+l.qty,0);
+  if(!S.cart.length)$("#cartlines").innerHTML=`<div class="empty">${BAG}Cart is empty.<br>Add items from the menu.</div>`;
+  else $("#cartlines").innerHTML=S.cart.map((l,i)=>`
+    <div class="cartline">
+      <div class="nm">${esc(l.name)}${l.labels&&l.labels.length?`<span class="sel">${esc(l.labels.join(", "))}</span>`:""}
+        <span class="sel">${money(l.menu!=null?l.menu:l.cost)} each</span></div>
+      <div class="qty"><button aria-label="decrease" data-i="${i}" data-d="-1">−</button><span>${l.qty}</span><button aria-label="increase" data-i="${i}" data-d="1">+</button></div>
+    </div>`).join("");
+  $("#cartlines").querySelectorAll(".qty button").forEach(x=>x.onclick=()=>changeQty(+x.dataset.i,+x.dataset.d));
+
+  // header cart pill + count badge
+  $("#cartpill").classList.toggle("show",qtyTotal>0&&$("#s-shop").classList.contains("hidden")===false);
+  $("#cartcnt").textContent=qtyTotal;
+  $("#cartpillamt").textContent=money(cartRetailTotal());
+  const n2=$("#cartn2");n2.textContent=qtyTotal;n2.classList.toggle("hidden",!qtyTotal);
+
+  // cap bar
+  const sub=cartSubtotal();
+  const cap=b.max||100, floor=b.min||0;
+  const pct=Math.min(100,sub/cap*100);
+  const fill=$("#capfill");fill.style.width=pct+"%";
+  fill.classList.toggle("over",sub>cap);
+  $("#capnow").textContent=money(sub);
+  $("#capmax").textContent=(b.min?`${money(b.min)}–`:"")+"cap "+money(cap);
+
+  const rtot=cartRetailTotal();
+  const dispSub=S.cart.reduce((a,l)=>a+(l.menu!=null?l.menu:l.cost)*l.qty,0);
+  const disc=round2(dispSub-rtot);
+  $("#carttotals").innerHTML=sub>0?`
+    <div class="r"><span>Menu</span><span>${money(dispSub)}</span></div>
+    ${disc>0?`<div class="r"><span>${discountPct()}% off</span><span class="good">−${money(disc)}</span></div>`:""}
+    <div class="r"><span>Food total</span><span style="font-weight:800">${money(rtot)}</span></div>
+    <div class="r"><span class="sel" style="font-size:11px;color:var(--muted)">Tax &amp; delivery added in checkout</span><span></span></div>`:"";
+  const ok=sub>0&&(b.min?sub>=b.min:true)&&sub<=cap;
+  const rb=$("#reviewbtn");rb.disabled=!ok;
+  rb.textContent=!ok&&sub>0&&sub<floor?`Add ${money(floor-sub)} more (min)`:!ok&&sub>cap?`Over ${money(cap)} cap`:"Review order";
+  const _mc=$("#mobcart");if(_mc){_mc.classList.toggle("on",qtyTotal>0&&!$("#s-shop").classList.contains("hidden"));$("#mobcartcnt").textContent=qtyTotal;$("#mobcartamt").textContent=money(rtot);const _mr=$("#mobreview");_mr.disabled=!ok;_mr.textContent=ok?"Checkout":rb.textContent;}
+}
+
+/* ============ review + checkout ============ */
+$("#reviewbtn").onclick=()=>{
+  const b=brandCartInfo();
+  const items=S.cart.map(l=>{
+    const it={product_id:l.product_id,name:l.name,quantity:l.qty};
+    if(l.choice_ids&&l.choice_ids.length)it.choice_ids=l.choice_ids;
+    if(l.choices&&l.choices.length)it.choices=l.choices;
+    return it;
+  });
+  const body={brand:b.slug,store_id:String(S.store.id),items};
+  if(S.mode==="delivery"){
+    body.delivery_address={}; body.phone="";
+  }
+  openReview(body,items);
+};
+function openReview(body){
+  S.payMethod=S.payMethod||(payCfg().crypto?.enabled!==false?"crypto":"message");
+  const b=brandCartInfo(),st=S.store,pc=payCfg();
+  const cryptoOn=pc.crypto?.enabled!==false;
+  const msgOn=pc.message?.enabled!==false;
+  if(!cryptoOn&&msgOn)S.payMethod="message";
+  if(cryptoOn&&!msgOn)S.payMethod="crypto";
+  let extra="";
+  if(S.mode==="delivery"){
+    extra=`<div class="field2">
+      <div class="field"><label>Street</label><input id="dstreet" placeholder="12050 Ventura Blvd"></div>
+      <div class="field"><label>Apt / suite (opt)</label><input id="dbuild" placeholder="Apt 4B"></div></div>
+      <div class="field2">
+        <div class="field"><label>City</label><input id="dcity" value="${esc(st.city||"")}"></div>
+      <div class="field"><label>State</label><input id="dstate" maxlength="2" value="${esc((st.state||"").toUpperCase())}"></div></div>
+      <div class="field2">
+        <div class="field"><label>ZIP</label><input id="dzip" maxlength="5" value="${esc(S.zip)}"></div>
+        <div class="field"><label>Phone (for courier)</label><input id="dphone" inputmode="tel" placeholder="3105551234"></div></div>
+      <div class="field2">
+        <div class="field"><label>Drop-off</label><select id="dropped"><option value="leave_at_door">Leave at door</option><option value="hand_to_customer">Hand to me</option></select></div>
+        <div class="field"><label>Courier tip ($)</label><input id="dtip" type="number" min="0" value="0"></div></div>`;
+  }
+  if(b.curbside){
+    extra+=`<div class="field2">
+      <div class="field"><label>Vehicle make</label><input id="cvmake" placeholder="Toyota"></div>
+      <div class="field"><label>Model</label><input id="cvmodel" placeholder="Camry"></div></div>
+      <div class="field"><label>Color</label><input id="cvcolor" placeholder="Blue"></div>`;
+  }
+  if(b.card&&S.payMethod==="crypto"){
+    extra+=`<div class="field"><label>Card to pay remaining balance after discount</label>
+      <input id="cardvcc" placeholder="4111222233334444,12/28,123,90210"></div>`;
+  }
+  const payTabs=`<div class="payblock">
+    <div class="paylabel">How you pay</div>
+    <div class="modetoggle paytoggle" id="paytoggle">
+      ${cryptoOn?`<button type="button" data-p="crypto" class="${S.payMethod==="crypto"?"on":""}">Crypto</button>`:""}
+      ${msgOn?`<button type="button" data-p="message" class="${S.payMethod==="message"?"on":""}">Message cart code (+${money(messageServiceFee())})</button>`:""}
+    </div>
+    <div id="paypanel"></div>
+  </div>`;
+  sheet(`<h3>Checkout</h3>
+    <p class="sub" style="margin:2px 0 10px">${esc(S.brand.name)} · ${esc(st.name)} · ${esc(S.mode)}</p>
+    <div id="chkbreak">${checkoutBreakdownHtml()}</div>
+    ${payTabs}
+    <div class="field" style="margin-top:12px"><label>Name for the order</label><input id="pname" placeholder="First Last"></div>
+    <div class="field"><label>Pickup / delivery time (optional)</label><input id="ptime" placeholder="ASAP"></div>
+    ${extra}
+    <div id="estbox"></div>
+    <button class="btn" id="placebtn" style="width:100%;margin-top:12px">Continue</button>`,
+  ()=>{
+    const renderPayPanel=()=>{
+      refreshCheckoutSheetTotals();
+      const pb=$("#placebtn");
+      if(S.payMethod==="message"){
+        const disp=esc(pc.message?.contactDisplay||"us");
+        $("#paypanel").innerHTML=`<p class="payhint">Send your <strong>6-character cart code</strong> to ${disp}. We’ll place the order for you.</p>
+          <div class="field"><label>Cart code</label><input id="cartcode" maxlength="8" placeholder="a1b2c3" autocapitalize="off" autocomplete="off"></div>
+          <p class="payhint">Includes a ${money(messageServiceFee())} fee for manual placement.</p>`;
+        if(pb)pb.textContent="Open message to place";
+      }else{
+        const addr=pc.crypto?.address||"";
+        const net=esc(pc.crypto?.network||"");
+        const lab=esc(pc.crypto?.label||"Crypto");
+        $("#paypanel").innerHTML=addr?`<p class="payhint">Send <strong>${money(customerCheckoutTotal())}</strong> in ${lab}${net?` (${net})`:""} to:</p>
+          <div class="cryptoaddr"><code id="cryptoaddr">${esc(addr)}</code><button type="button" class="btn ghost copymini" id="copyaddr">Copy</button></div>
+          <label class="opt cryptoack"><input type="checkbox" id="cryptook"> <span>I sent the exact amount</span></label>`:
+          `<p class="payhint warn">Crypto address not set yet — ask the store owner to add it in admin.</p>`;
+        const _ca=$("#copyaddr");if(_ca)_ca.onclick=()=>copyText(addr);
+        if(pb)pb.textContent="Place order";
+      }
+      refreshCheckoutSheetTotals();
+    };
+    const setPay=m=>{
+      S.payMethod=m;
+      $("#paytoggle")?.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.p===m));
+      renderPayPanel();
+      runAutoQuote(collect,renderPayPanel);
+    };
+    $("#paytoggle")?.querySelectorAll("button").forEach(x=>x.onclick=()=>setPay(x.dataset.p));
+    renderPayPanel();
+    bindQuoteRefresh(collect,renderPayPanel);
+    runAutoQuote(collect,renderPayPanel);
+    const collect=()=>{
+      const payload={...body};
+      const nm=$("#pname").value.trim();if(nm)payload.pickup_name=nm;
+      const pt=$("#ptime").value.trim();if(pt)payload.pickup_time=pt;
+      if(S.mode==="delivery"){
+        const zipv=$("#dzip").value.trim(),str=$("#dstreet").value.trim();
+        payload.delivery_address={street:str,city:$("#dcity").value.trim(),state:$("#dstate").value.trim().toUpperCase(),zip:zipv,
+          dropoff_option:$("#dropped").value,instructions:$("#dbuild").value.trim()||undefined};
+        if(!payload.delivery_address.instructions)delete payload.delivery_address.instructions;
+        payload.phone=$("#dphone").value.replace(/\D/g,"");
+        payload.delivery_tip=Number($("#dtip").value)||0;
+      }
+      if(b.curbside){
+        payload.curbside={make:$("#cvmake").value.trim(),model:$("#cvmodel").value.trim(),color:$("#cvcolor").value.trim()};
+      }
+      if(b.card&&S.payMethod==="crypto"&&$("#cardvcc")?.value.trim())payload.vcc=$("#cardvcc").value.trim();
+      return payload;
+    };
+    $("#placebtn").onclick=()=>{
+      const nm=$("#pname").value.trim();
+      if(!nm){toast("Add your name for the order",1);return}
+      if(S.payMethod==="message"){
+        const raw=($("#cartcode")?.value||"").trim().toLowerCase().replace(/^gc-/,"");
+        if(!/^[a-z0-9]{6}$/.test(raw)){toast("Enter a valid 6-character cart code",1);return}
+        $("#placebtn").disabled=true;
+        fetch("/api/orders/handoff",{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({
+            cart_code:raw,customer_name:nm,zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+            store_name:S.store?.name,mode:S.mode,subtotal:cartRetailTotal(),customer_total:money(customerCheckoutTotal()),
+            items_summary:itemsSummary(),
+          }),
+        }).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
+          if(!ok)throw new Error(d.error||"Could not send request");
+          closeSheet();
+          if(d.contactUrl)window.open(d.contactUrl,"_blank","noopener");
+          showHandoffDone(d);
+        }).catch(e=>{$("#placebtn").disabled=false;toast(e.message,1)});
+        return;
+      }
+      const addr=payCfg().crypto?.address;
+      if(addr&&!$("#cryptook")?.checked){toast("Confirm you sent crypto first",1);return}
+      const p=collect();
+      if(b.card&&!$("#cardvcc")?.value.trim()&&!p.vcc){toast("Card required to pay the remaining balance",1);return}
+      $("#placebtn").disabled=true;$("#placebtn").textContent="Placing…";
+      api("/food/api/v1/orders",{method:"POST",body:p})
+        .then(d=>{S.lastPayment={method:"crypto",total:customerCheckoutTotal(),fees:passThroughFees()};closeSheet();startTrack(d.job_id);})
+        .catch(e=>{$("#placebtn").disabled=false;$("#placebtn").textContent="Place order";toast(e.message+(e.code?" ("+e.code+")":""),1)});
+    };
+  });
+}
+function showHandoffDone(d){
+  setStep(5);
+  $("#trackbox").innerHTML=`
+    <h2>Message sent</h2>
+    <p class="sub">Cart code <strong>${esc(d.cart_code)}</strong> · pay <strong>${money(customerCheckoutTotal())}</strong> (${money(messageServiceFee())} placement fee included).</p>
+    <p class="sub">We’ll place your order after you message ${esc(d.contactDisplay||"us")}.</p>
+    <div class="btnrow">
+      ${d.contactUrl?`<a class="btn" href="${attrUrl(d.contactUrl)}" target="_blank" rel="noopener">Open message again</a>`:""}
+      <button type="button" class="btn ghost" onclick="location.reload()">New order</button>
+    </div>`;
+}
+
+/* ============ step 5: track + receipt ============ */
+function startTrack(jobId){
+  S.job=jobId;setStep(5);
+  $("#trackbox").innerHTML=`<h2>Placing your order…</h2><p class="sub">Hang tight — this usually takes a few seconds.</p><div class="spin"></div>`;
+  poll();
+}
+function poll(){
+  clearTimeout(S.pollTimer);
+  api("/food/api/v1/orders/"+encodeURIComponent(S.job))
+    .then(d=>{
+      const stt=d.status;
+      if(stt==="confirmed"){renderReceipt(d);return}
+      if(stt==="failed"){renderFailed(d);return}
+      S.pollTimer=setTimeout(poll,4000);
+    })
+    .catch(e=>{
+      $("#trackbox").innerHTML=`<div class="big-bad">Something went wrong</div><p class="sub">${esc(e.message)}</p>
+        <div class="btnrow"><button class="btn ghost" onclick="location.reload()">Start over</button></div>`;
+    });
+}
+function renderReceipt(d){
+  const r=d.receipt||{};
+  const lp=S.lastPayment||{};
+  const fq=S.feeQuote||{};
+  logOrder({job_id:S.job,status:"confirmed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+    store_name:S.store?.name,mode:S.mode,customer_name:r.customer_name||"",
+    order_ref:r.order_id||r.order_ref||"",total:r.total,subtotal:r.subtotal,
+    api_subtotal:fq.api_subtotal!=null?fq.api_subtotal:r.subtotal,
+    tax:fq.tax||r.tax||"",delivery_fee:fq.delivery_fee||"",service_fees:fq.service_fees||"",
+    credits_used:d.credit_used,credits_remaining:d.credit_remaining,
+    items_summary:(r.items||[]).join(", "),
+    payment_method:lp.method||"crypto",service_fee:lp.method==="message"?messageServiceFee():0,
+    customer_total:money(customerCheckoutTotal())});
+  const rows=[
+    ["Restaurant",r.vendor_name],["Store address",r.store_address],
+    ["Mode",r.occasion],["Ready time",r.ready_time],
+    ["Items",(r.items||[]).join(", ")],
+    ["Subtotal",r.subtotal],["Tax",r.tax],["Total",r.total],
+    ["Order #",r.order_id||r.order_ref],
+  ].filter(([,v])=>v);
+  $("#trackbox").innerHTML=`
+    <div class="big-ok">✓ Order confirmed</div>
+    <p class="sub" style="margin-top:8px">${r.customer_name?"For "+esc(r.customer_name)+" · ":""}Your total ${money(lp.total!=null?lp.total:customerCheckoutTotal())}${lp.fees?` (incl. ${money(lp.fees)} tax/delivery)`:""}</p>
+    <div class="receipt">${rows.map(([k,v])=>`<div class="r"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")}</div>
+    <div class="btnrow">
+      ${r.receipt_url?`<a class="btn ghost" href="${esc(r.receipt_url)}" target="_blank" rel="noopener">Open confirmation page</a>`:""}
+      ${r.delivery_tracking_url?`<a class="btn" href="${esc(r.delivery_tracking_url)}" target="_blank" rel="noopener">Track courier</a>`:""}
+      <button class="btn ghost" id="dlrec">Download receipt card</button>
+      <button class="btn ghost" onclick="location.reload()">New order</button>
+    </div>`;
+  const dl=$("#dlrec");
+  if(dl)dl.onclick=async()=>{
+    try{
+      const rh=USE_PROXY?{}:{Authorization:"Bearer "+store.key};
+      const resp=await fetch(store.base+"/food/api/v1/orders/"+encodeURIComponent(S.job)+"/receipt.png",{headers:rh});
+      const blob=await resp.blob();const a=document.createElement("a");
+      a.href=URL.createObjectURL(blob);a.download="receipt.png";a.click();URL.revokeObjectURL(a.href);
+    }catch{toast("Could not download receipt",1)}
+  };
+}
+function renderFailed(d){
+  logOrder({job_id:S.job,status:"failed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+    store_name:S.store?.name,mode:S.mode,error:d.error||"failed"});
+  $("#trackbox").innerHTML=`
+    <div class="big-bad">Order failed</div>
+    <p class="sub">${esc(d.error||"The order could not be placed.")}</p>
+    <div class="btnrow"><button class="btn" onclick="location.reload()">Try again</button></div>`;
+}
+
+/* ============ back navigation ============ */
+document.querySelectorAll(".back").forEach(b=>b.onclick=()=>{
+  const t=b.dataset.back;
+  if(t==="zip")setStep(1);
+  if(t==="brands")setStep(2);
+  if(t==="stores"){setStep(3);if(S.stores.length)renderStores();else if(S.brand)loadStores(S.brand.slug);}
+});
+
+setStep(1);
+const _sz=localStorage.getItem("fr_zip");if(_sz)$("#zipin").value=_sz;
+$("#zipin").addEventListener("change",()=>{const v=$("#zipin").value.trim();if(/^\d{5}$/.test(v))localStorage.setItem("fr_zip",v);});
+loadRemoteConfig().then(()=>loadBrands()).finally(()=>{syncKeyBtn();refreshPricing();setStep(1);});
+</script>
+</body>
+</html>

@@ -1,0 +1,370 @@
+/**
+ * FoodRun site server — static files + Woolix proxy + order log + admin API.
+ * Set FOODRUN_API_KEY and FOODRUN_ADMIN_PASS in .env or environment.
+ */
+import express from "express";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { randomUUID } from "crypto";
+import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-sync.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function loadEnvFile() {
+  const envPath = path.join(__dirname, ".env");
+  if (!fs.existsSync(envPath)) return;
+  for (const line of fs.readFileSync(envPath, "utf8").split("\n")) {
+    const t = line.trim();
+    if (!t || t.startsWith("#")) continue;
+    const i = t.indexOf("=");
+    if (i < 1) continue;
+    const k = t.slice(0, i).trim();
+    const v = t.slice(i + 1).trim();
+    if (process.env[k] === undefined) process.env[k] = v;
+  }
+}
+loadEnvFile();
+
+const DATA_DIR = path.join(__dirname, "data");
+const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
+const STORE_CONFIG_FILE = path.join(DATA_DIR, "store-config.json");
+const PORT = Number(process.env.PORT || 3000);
+const API_BASE = (process.env.FOODRUN_API_BASE || "https://woolix.net").replace(/\/$/, "");
+const API_KEY = process.env.FOODRUN_API_KEY || "";
+const ADMIN_PASS = process.env.FOODRUN_ADMIN_PASS || "admin123";
+
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!fs.existsSync(ORDERS_FILE)) fs.writeFileSync(ORDERS_FILE, "[]");
+function defaultPayments() {
+  return {
+    messageFee: 1,
+    crypto: {
+      enabled: true,
+      label: process.env.FOODRUN_CRYPTO_LABEL || "USDT",
+      network: process.env.FOODRUN_CRYPTO_NETWORK || "TRC20",
+      address: process.env.FOODRUN_CRYPTO_ADDRESS || "",
+    },
+    message: {
+      enabled: true,
+      contactUrl: process.env.FOODRUN_CONTACT_URL || "https://t.me/",
+      contactDisplay: process.env.FOODRUN_CONTACT_DISPLAY || "Message us",
+    },
+    processor: { enabled: false, provider: "" },
+  };
+}
+function mergePayments(p) {
+  const d = defaultPayments();
+  const x = p && typeof p === "object" ? p : {};
+  return {
+    messageFee: Number(x.messageFee ?? d.messageFee) || 1,
+    crypto: { ...d.crypto, ...(x.crypto || {}) },
+    message: { ...d.message, ...(x.message || {}) },
+    processor: { ...d.processor, ...(x.processor || {}) },
+  };
+}
+if (!fs.existsSync(STORE_CONFIG_FILE)) {
+  fs.writeFileSync(
+    STORE_CONFIG_FILE,
+    JSON.stringify({ discount: 50, overrides: {}, brands: [], payments: defaultPayments() }, null, 2)
+  );
+}
+
+function readOrders() {
+  try {
+    return JSON.parse(fs.readFileSync(ORDERS_FILE, "utf8"));
+  } catch {
+    return [];
+  }
+}
+function writeOrders(list) {
+  fs.writeFileSync(ORDERS_FILE, JSON.stringify(list.slice(0, 10_000), null, 2));
+}
+function readStoreConfig() {
+  try {
+    const c = JSON.parse(fs.readFileSync(STORE_CONFIG_FILE, "utf8"));
+    c.payments = mergePayments(c.payments);
+    return c;
+  } catch {
+    return { payments: defaultPayments() };
+  }
+}
+function buildContactLink(contactUrl, text) {
+  const url = String(contactUrl || "").trim();
+  const body = encodeURIComponent(text);
+  if (!url) return "";
+  if (/t\.me/i.test(url)) {
+    return `https://t.me/share/url?url=&text=${body}`;
+  }
+  if (url.startsWith("sms:")) {
+    const base = url.split("?")[0];
+    return `${base}?body=${body}`;
+  }
+  if (url.startsWith("mailto:")) {
+    const base = url.includes("?") ? url : url + "?";
+    const join = base.endsWith("?") || base.endsWith("&") ? "" : "&";
+    return `${base}${join}subject=${encodeURIComponent("FoodRun order")}&body=${body}`;
+  }
+  if (url.includes("wa.me") || url.includes("whatsapp")) {
+    return url + (url.includes("?") ? "&" : "?") + "text=" + body;
+  }
+  return url;
+}
+function writeStoreConfig(cfg) {
+  fs.writeFileSync(STORE_CONFIG_FILE, JSON.stringify(cfg, null, 2));
+}
+
+function adminOk(req) {
+  const h = req.headers["x-admin-password"] || req.headers.authorization?.replace(/^Bearer\s+/i, "") || "";
+  return h === ADMIN_PASS;
+}
+
+const app = express();
+app.use(express.json({ limit: "256kb" }));
+
+/* ——— Woolix proxy (customers never see API key) ——— */
+app.use("/api/proxy", async (req, res) => {
+  if (!API_KEY) {
+    res.status(503).json({ error: "FOODRUN_API_KEY is not set on the server." });
+    return;
+  }
+  const sub = req.url.startsWith("/") ? req.url : "/" + req.url;
+  const url = API_BASE + sub;
+  const headers = { Accept: "application/json", Authorization: `Bearer ${API_KEY}` };
+  if (req.headers["content-type"]) headers["Content-Type"] = req.headers["content-type"];
+  try {
+    const upstream = await fetch(url, {
+      method: req.method,
+      headers,
+      body: req.method !== "GET" && req.method !== "HEAD" ? JSON.stringify(req.body ?? {}) : undefined,
+    });
+    const ct = upstream.headers.get("content-type") || "";
+    res.status(upstream.status);
+    if (ct.includes("application/json")) res.json(await upstream.json());
+    else {
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (ct) res.setHeader("Content-Type", ct);
+      res.send(buf);
+    }
+  } catch (e) {
+    res.status(502).json({ error: e.message || "Proxy error" });
+  }
+});
+
+/* ——— Public store config (no secrets) ——— */
+app.get("/api/store-config", (_req, res) => {
+  const c = readStoreConfig();
+  res.json({
+    discount: c.discount ?? 50,
+    overrides: c.overrides || {},
+    brands: c.brands || [],
+    payments: c.payments || mergePayments(),
+    useProxy: !!API_KEY,
+  });
+});
+
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true, proxy: !!API_KEY });
+});
+
+app.get("/api/brands", (_req, res) => {
+  const c = readStoreConfig();
+  res.json(getMergedBrands(c.brands || []));
+});
+
+app.get("/api/brands/sync-meta", (_req, res) => {
+  res.json(getSyncMeta() || { syncedAt: null });
+});
+
+app.post("/api/admin/sync-brands", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  try {
+    const meta = await syncBrandsFromWoolix();
+    res.json({ ok: true, meta });
+  } catch (e) {
+    res.status(502).json({ error: e.message || "Sync failed" });
+  }
+});
+
+/* ——— Order log (customer site posts on confirm/fail) ——— */
+app.post("/api/orders/log", (req, res) => {
+  const body = req.body || {};
+  if (!body.job_id) {
+    res.status(400).json({ error: "job_id required" });
+    return;
+  }
+  const entry = {
+    id: randomUUID(),
+    logged_at: new Date().toISOString(),
+    job_id: String(body.job_id),
+    status: body.status || "confirmed",
+    zip: body.zip || "",
+    brand: body.brand || "",
+    brand_name: body.brand_name || "",
+    store_name: body.store_name || "",
+    mode: body.mode || "",
+    customer_name: body.customer_name || "",
+    order_ref: body.order_ref || "",
+    total: body.total ?? "",
+    subtotal: body.subtotal ?? "",
+    api_subtotal: body.api_subtotal ?? "",
+    tax: body.tax ?? "",
+    delivery_fee: body.delivery_fee ?? "",
+    service_fees: body.service_fees ?? "",
+    credits_used: body.credits_used ?? null,
+    credits_remaining: body.credits_remaining ?? null,
+    items_summary: body.items_summary || "",
+    error: body.error || "",
+    payment_method: body.payment_method || "",
+    cart_code: body.cart_code || "",
+    service_fee: body.service_fee ?? null,
+    customer_total: body.customer_total ?? "",
+  };
+  const list = readOrders();
+  const ix = list.findIndex((o) => o.job_id === entry.job_id);
+  if (ix >= 0) list[ix] = { ...list[ix], ...entry };
+  else list.unshift(entry);
+  writeOrders(list);
+  res.json({ ok: true });
+});
+
+app.post("/api/orders/handoff", (req, res) => {
+  const body = req.body || {};
+  const code = String(body.cart_code || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^gc-/i, "");
+  if (!/^[a-z0-9]{6}$/.test(code)) {
+    res.status(400).json({ error: "Enter a valid 6-character cart code." });
+    return;
+  }
+  const cfg = readStoreConfig();
+  const fee = Number(cfg.payments?.messageFee ?? 1) || 1;
+  const total = body.customer_total != null ? String(body.customer_total) : "";
+  const name = String(body.customer_name || "").trim();
+  const text = [
+    "FoodRun — please place this cart",
+    `Cart code: ${code}`,
+    name ? `Name: ${name}` : "",
+    total ? `Total to collect: ${total} (includes $${fee.toFixed(2)} placement fee)` : `Placement fee: $${fee.toFixed(2)}`,
+    body.brand_name || body.brand ? `Restaurant: ${body.brand_name || body.brand}` : "",
+    body.store_name ? `Store: ${body.store_name}` : "",
+    body.mode ? `Mode: ${body.mode}` : "",
+    body.zip ? `ZIP: ${body.zip}` : "",
+    body.items_summary ? `Items: ${body.items_summary}` : "",
+    body.note ? `Note: ${body.note}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const entry = {
+    id: randomUUID(),
+    logged_at: new Date().toISOString(),
+    job_id: "handoff-" + randomUUID().slice(0, 8),
+    status: "pending_handoff",
+    zip: body.zip || "",
+    brand: body.brand || "",
+    brand_name: body.brand_name || "",
+    store_name: body.store_name || "",
+    mode: body.mode || "",
+    customer_name: name,
+    order_ref: "",
+    total,
+    subtotal: body.subtotal ?? "",
+    items_summary: body.items_summary || "",
+    payment_method: "message",
+    cart_code: code,
+    service_fee: fee,
+    customer_total: total,
+    error: "",
+  };
+  const list = readOrders();
+  list.unshift(entry);
+  writeOrders(list);
+  const contactUrl = buildContactLink(cfg.payments?.message?.contactUrl, text);
+  res.json({
+    ok: true,
+    id: entry.id,
+    cart_code: code,
+    contactUrl,
+    contactDisplay: cfg.payments?.message?.contactDisplay || "Message us",
+    messageText: text,
+    service_fee: fee,
+  });
+});
+
+/* ——— Admin API ——— */
+app.get("/api/admin/orders", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const q = String(req.query.status || "").trim();
+  let list = readOrders();
+  if (q) list = list.filter((o) => o.status === q);
+  const limit = Math.min(500, Number(req.query.limit) || 100);
+  res.json({ orders: list.slice(0, limit), total: list.length });
+});
+
+app.get("/api/admin/stats", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const list = readOrders();
+  const today = new Date().toISOString().slice(0, 10);
+  const todayList = list.filter((o) => o.logged_at?.startsWith(today));
+  const confirmed = list.filter((o) => o.status === "confirmed");
+  res.json({
+    total_orders: list.length,
+    total_confirmed: confirmed.length,
+    today_orders: todayList.length,
+    today_confirmed: todayList.filter((o) => o.status === "confirmed").length,
+    failed: list.filter((o) => o.status === "failed").length,
+  });
+});
+
+app.get("/api/admin/config", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  res.json(readStoreConfig());
+});
+
+app.put("/api/admin/config", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const cur = readStoreConfig();
+  const next = { ...cur, ...req.body };
+  if (req.body?.payments) next.payments = mergePayments({ ...cur.payments, ...req.body.payments });
+  delete next.key;
+  writeStoreConfig(next);
+  res.json({ ok: true, config: next });
+});
+
+app.post("/api/admin/verify", (req, res) => {
+  if ((req.body?.password || "") === ADMIN_PASS) res.json({ ok: true });
+  else res.status(401).json({ error: "Wrong password" });
+});
+
+app.use(express.static(__dirname, { index: "index.html" }));
+
+app.listen(PORT, () => {
+  console.log(`FoodRun → http://localhost:${PORT}`);
+  console.log(`Admin   → http://localhost:${PORT}/admin.html (password in FOODRUN_ADMIN_PASS)`);
+  if (!API_KEY) console.warn("Warning: FOODRUN_API_KEY not set — live API proxy disabled.");
+  const runSync = async () => {
+    try {
+      const meta = await syncBrandsFromWoolix();
+      console.log(`Brand sync: ${meta.brandCount} chains (from Woolix OpenAPI)`);
+    } catch (e) {
+      console.warn("Brand sync skipped:", e.message);
+    }
+  };
+  if (process.env.AUTO_SYNC_BRANDS !== "0") void runSync();
+});

@@ -1,0 +1,19 @@
+[
+  {"slug":"7now","name":"7NOW · 7-Eleven","mark":"7E","domain":"7-eleven.com","grad":["#78be20","#00b140"],"fulfill":["pickup","delivery"],"min":15,"max":50,"flat4":true,"card":true},
+  {"slug":"fg","name":"Five Guys","mark":"FG","domain":"fiveguys.com","grad":["#d01b1b","#8a0f0f"],"fulfill":["pickup"],"max":90},
+  {"slug":"rr","name":"Red Robin","mark":"RR","domain":"redrobin.com","grad":["#c8102e","#7a0a1c"],"fulfill":["pickup","delivery"],"max":200},
+  {"slug":"tsc","name":"Tropical Smoothie Cafe","mark":"TS","domain":"tropicalsmoothie.com","grad":["#00a651","#0077b6"],"fulfill":["pickup","delivery"],"max":200},
+  {"slug":"peets","name":"Peet's Coffee","mark":"PC","domain":"peets.com","grad":["#632635","#3d1721"],"fulfill":["pickup","delivery"],"max":200},
+  {"slug":"olgas","name":"Olga's Kitchen","mark":"OK","domain":"olgaskitchen.com","grad":["#008473","#00594e"],"fulfill":["pickup"],"max":100,"note":"Counter pickup"},
+  {"slug":"aspencreek","name":"Aspen Creek Grill","mark":"AC","domain":"aspencreekgrill.com","grad":["#b45309","#78350f"],"fulfill":["curbside"],"max":100,"curbside":true},
+  {"slug":"aspentap","name":"Aspen Tap House","mark":"AT","domain":"aspentaphouse.com","grad":["#a16207","#713f12"],"fulfill":["curbside"],"max":100,"curbside":true},
+  {"slug":"bahia","name":"Bahia Bowls","mark":"BB","domain":"bahiabowls.com","grad":["#f59e0b","#d97706"],"fulfill":["pickup"],"max":100},
+  {"slug":"mendocino","name":"Mendocino Farms","mark":"MF","domain":"mendocinofarms.com","grad":["#15803d","#14532d"],"fulfill":["pickup"],"max":100,"note":"Counter pickup"},
+  {"slug":"chilis","name":"Chili's","mark":"CH","domain":"chilis.com","grad":["#e31837","#8b0000"],"fulfill":["pickup"],"max":100},
+  {"slug":"mellowmushroom","name":"Mellow Mushroom","mark":"MM","domain":"mellowmushroom.com","grad":["#2d6a4f","#1b4332"],"fulfill":["pickup"],"max":100},
+  {"slug":"dennys","name":"Denny's","mark":"DN","domain":"dennys.com","grad":["#ffc72c","#d62828"],"fulfill":["pickup"],"max":100,"min":5},
+  {"slug":"ws","name":"Wingstop","mark":"WS","domain":"wingstop.com","grad":["#00a651","#006b3a"],"fulfill":["pickup"],"max":60},
+  {"slug":"cj","name":"Carl's Jr.","mark":"CJ","domain":"carlsjr.com","grad":["#ffc72c","#c8102e"],"fulfill":["pickup"],"max":60},
+  {"slug":"hardees","name":"Hardee's","mark":"HR","domain":"hardees.com","grad":["#ffc72c","#c8102e"],"fulfill":["pickup"],"max":60},
+  {"slug":"sk","name":"Smoothie King","mark":"SK","domain":"smoothieking.com","grad":["#00a651","#007a3d"],"fulfill":["pickup"],"max":60}
+]

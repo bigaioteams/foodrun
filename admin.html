@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FoodRun Admin</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="foodrun.css">
+</head>
+<body class="admin-body">
+
+<div id="login" class="admin-panel" style="max-width:400px;margin:80px auto 0;text-align:center">
+  <h2 style="margin:0 0 8px">FoodRun Admin</h2>
+  <p style="color:var(--muted);margin:0 0 16px;font-size:14px">Store dashboard — not linked from the customer site.</p>
+  <div class="field"><label>Password</label><input type="password" id="lpass" autocomplete="current-password"></div>
+  <button class="btn" type="button" id="lgo" style="width:100%;margin-top:8px">Sign in</button>
+  <p style="font-size:12px;color:var(--dim);margin-top:12px">Set <code>FOODRUN_ADMIN_PASS</code> on the server.</p>
+</div>
+
+<div id="app" class="hidden admin-wrap">
+  <header>
+    <h1>FoodRun Admin</h1>
+    <a href="/" class="btn ghost" style="margin-left:auto;text-decoration:none;font-size:13px">View storefront</a>
+    <button type="button" class="btn ghost" id="logout" style="font-size:13px">Sign out</button>
+  </header>
+
+  <div class="admin-tabs" id="tabs">
+    <button type="button" class="on" data-tab="overview">Overview</button>
+    <button type="button" data-tab="orders">Orders</button>
+    <button type="button" data-tab="restaurants">Restaurants</button>
+    <button type="button" data-tab="settings">Settings</button>
+  </div>
+
+  <section id="tab-overview">
+    <div class="admin-stat-grid" id="stats"></div>
+    <div class="admin-panel" style="margin-top:16px"><h3 style="margin:0 0 12px">Recent orders</h3><div id="recent"></div></div>
+  </section>
+
+  <section id="tab-orders" class="hidden">
+    <div class="admin-panel">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+        <label style="font-size:13px;color:var(--dim)">Filter</label>
+        <select id="filt" style="padding:8px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:inherit">
+          <option value="">All</option><option value="confirmed">Confirmed</option><option value="pending_handoff">Pending handoff</option><option value="failed">Failed</option>
+        </select>
+        <button type="button" class="btn ghost" id="reford" style="font-size:13px">Refresh</button>
+      </div>
+      <div id="ordtable-wrap" style="overflow:auto"></div>
+    </div>
+  </section>
+
+  <section id="tab-restaurants" class="hidden">
+    <div class="admin-panel">
+      <p style="color:var(--dim);margin:0 0 12px;font-size:14px">Sync matches Woolix <a href="https://woolixdoc.com/#tag/Food-Pickup" target="_blank" rel="noopener">Food Pickup</a> only (<code>FoodBrand</code> slug list). Separate doc sections (Chick-fil-A, Insomnia, Burger King, etc.) are not imported.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+        <button type="button" class="btn" id="syncbr">Sync from Woolix</button>
+        <span id="syncmeta" style="font-size:13px;color:var(--dim)"></span>
+      </div>
+      <div id="brandlist" style="overflow:auto"></div>
+    </div>
+  </section>
+
+  <section id="tab-settings" class="hidden">
+    <div class="admin-panel">
+      <h3 style="margin:0 0 12px">Store pricing</h3>
+      <div class="field"><label>Customer discount (% off menu / food subtotal)</label>
+      <input type="number" id="sdisc" min="0" max="100" step="5"></div>
+      <button type="button" class="btn" id="ssave">Save settings</button>
+      <p style="font-size:12px;color:var(--dim);margin-top:12px;line-height:1.45">
+        Customers see <strong>% off food</strong> only. Tax and delivery from the live quote are added on top (not discounted).
+        Woolix bills <strong>credits on API subtotal</strong> — shown per order in the Orders tab after checkout.
+        Saved to <code>data/store-config.json</code>.
+      </p>
+    </div>
+    <div class="admin-panel">
+      <h3 style="margin:0 0 12px">Payments</h3>
+      <div class="field"><label>Message placement fee ($)</label>
+        <input type="number" id="pfee" min="0" step="0.5" value="1"></div>
+      <p style="margin:12px 0 8px;font-size:13px;font-weight:700;color:var(--muted)">Crypto</p>
+      <div class="field"><label>Wallet address</label><input id="paddr" placeholder="USDT / BTC address"></div>
+      <div class="field2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field"><label>Asset label</label><input id="plabel" placeholder="USDT"></div>
+        <div class="field"><label>Network</label><input id="pnet" placeholder="TRC20"></div>
+      </div>
+      <p style="margin:12px 0 8px;font-size:13px;font-weight:700;color:var(--muted)">Message to place</p>
+      <div class="field"><label>Contact link (Telegram, SMS, WhatsApp)</label><input id="purl" placeholder="https://t.me/yourname or sms:+15551234567"></div>
+      <div class="field"><label>Display name</label><input id="pdisp" placeholder="@yourname"></div>
+      <button type="button" class="btn" id="psave">Save payments</button>
+      <p style="font-size:12px;color:var(--dim);margin-top:12px;line-height:1.45">
+        Card / Stripe-style processor coming soon — config slot: <code>payments.processor</code>.
+      </p>
+    </div>
+    <div class="admin-panel"><h3 style="margin:0 0 8px">API</h3>
+      <p style="color:var(--dim);font-size:14px;margin:0">Woolix key lives in server env <code>FOODRUN_API_KEY</code> — never on the customer site.</p></div>
+  </section>
+</div>
+
+<div id="toast" class="hidden"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+let PASS=sessionStorage.getItem("fr_admin_pass")||"";
+
+function toast(m){const t=$("#toast");t.textContent=m;t.classList.remove("hidden");setTimeout(()=>t.classList.add("hidden"),2600)}
+function hdr(){return PASS?{"Content-Type":"application/json","X-Admin-Password":PASS}:{"Content-Type":"application/json"}}
+async function api(path,opts={}){
+  const r=await fetch(path,{...opts,headers:{...hdr(),...opts.headers}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||"Request failed");
+  return d;
+}
+
+$("#lgo").onclick=async()=>{
+  PASS=$("#lpass").value||"";
+  try{await api("/api/admin/verify",{method:"POST",body:JSON.stringify({password:PASS})});
+    sessionStorage.setItem("fr_admin_pass",PASS);
+    $("#login").classList.add("hidden");$("#app").classList.remove("hidden");boot();}
+  catch{toast("Wrong password")}
+};
+$("#lpass").onkeydown=e=>{if(e.key==="Enter")$("#lgo").click()};
+$("#logout").onclick=()=>{sessionStorage.removeItem("fr_admin_pass");location.reload()};
+
+$("#tabs").onclick=e=>{
+  const b=e.target.closest("button[data-tab]");if(!b)return;
+  document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));
+  ["overview","orders","restaurants","settings"].forEach(t=>{
+    $("#tab-"+t).classList.toggle("hidden",b.dataset.tab!==t);
+  });
+  if(b.dataset.tab==="orders")loadOrders();
+  if(b.dataset.tab==="restaurants")loadBrandAdmin();
+};
+
+async function loadBrandAdmin(){
+  try{
+    const meta=await fetch("/api/brands/sync-meta").then(r=>r.json());
+    $("#syncmeta").textContent=meta.syncedAt?`Last sync: ${new Date(meta.syncedAt).toLocaleString()} · ${meta.brandCount||"?"} chains`:"Not synced yet — click Sync";
+    const brands=await fetch("/api/brands").then(r=>r.json());
+    $("#brandlist").innerHTML=`<table><thead><tr><th>Name</th><th>API slug</th><th>Max</th><th>Source</th></tr></thead><tbody>${
+      brands.map(b=>`<tr><td>${esc(b.name)}</td><td><code>${esc(b.slug)}</code></td><td>${b.max!=null?"$"+b.max:"—"}</td><td>${b.autoAdded?"<span class='badge fail'>auto</span>":"<span class='badge ok'>catalog</span>"}</td></tr>`).join("")
+    }</tbody></table>`;
+  }catch(e){toast(e.message)}
+}
+$("#syncbr").onclick=async()=>{
+  $("#syncbr").disabled=true;
+  try{
+    const d=await api("/api/admin/sync-brands",{method:"POST",body:"{}"});
+    toast("Synced "+d.meta.brandCount+" chains");
+    loadBrandAdmin();
+  }catch(e){toast(e.message)}
+  finally{$("#syncbr").disabled=false}
+};
+
+function fmtDt(s){if(!s)return"—";try{return new Date(s).toLocaleString()}catch{return s}}
+
+async function loadStats(){
+  const s=await api("/api/admin/stats");
+  $("#stats").innerHTML=`
+    <div class="admin-stat"><span>Total orders</span><b>${s.total_orders}</b></div>
+    <div class="admin-stat"><span>Confirmed</span><b>${s.total_confirmed}</b></div>
+    <div class="admin-stat"><span>Today</span><b>${s.today_orders}</b></div>
+    <div class="admin-stat"><span>Failed</span><b>${s.failed}</b></div>`;
+  const {orders}=await api("/api/admin/orders?limit=8");
+  if(!orders.length)$("#recent").innerHTML="<p style='color:var(--dim)'>No orders yet.</p>";
+  else $("#recent").innerHTML=orderTable(orders);
+}
+
+function orderTable(rows){
+  return `<table class="admin-table"><thead><tr>
+    <th>When</th><th>Status</th><th>Credits</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Code</th>
+  </tr></thead><tbody>${rows.map(o=>{
+    const st=o.status;
+    const badge=st==="confirmed"?"ok":st==="pending_handoff"?"fail":"fail";
+    return `<tr>
+    <td>${fmtDt(o.logged_at)}</td>
+    <td><span class="badge ${badge}">${esc(st)}</span></td>
+    <td><strong>${esc(o.credits_used??"—")}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">bal ${esc(o.credits_remaining)}</span>`:""}</td>
+    <td>${esc(o.api_subtotal||o.subtotal||"—")}</td>
+    <td>${esc(o.customer_total||o.total||"—")}</td>
+    <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
+    <td>${esc(o.payment_method||"—")}${o.service_fee?`<br><span style="font-size:11px">+${moneyNum(o.service_fee)} fee</span>`:""}</td>
+    <td>${esc(o.cart_code||o.order_ref||o.job_id?.slice(0,8)||"—")}</td>
+  </tr>`;}).join("")}</tbody></table>`;
+}
+function moneyNum(n){const x=Number(n);return Number.isFinite(x)?"$"+x.toFixed(2):String(n??"")}
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function loadOrders(){
+  const f=$("#filt").value;
+  const q=f?`?status=${encodeURIComponent(f)}&limit=200`:"?limit=200";
+  const {orders}=await api("/api/admin/orders"+q);
+  $("#ordtable-wrap").innerHTML=orders.length?orderTable(orders):"<p style='color:var(--dim)'>No matching orders.</p>";
+}
+$("#reford").onclick=loadOrders;
+$("#filt").onchange=loadOrders;
+
+$("#ssave").onclick=async()=>{
+  try{
+    await api("/api/admin/config",{method:"PUT",body:JSON.stringify({discount:Number($("#sdisc").value)||50})});
+    toast("Settings saved");
+  }catch(e){toast(e.message)}
+};
+$("#psave").onclick=async()=>{
+  try{
+    const cur=await api("/api/admin/config");
+    await api("/api/admin/config",{method:"PUT",body:JSON.stringify({
+      ...cur,
+      payments:{
+        messageFee:Number($("#pfee").value)||1,
+        crypto:{...(cur.payments?.crypto||{}),address:$("#paddr").value.trim(),label:$("#plabel").value.trim()||"USDT",network:$("#pnet").value.trim(),enabled:true},
+        message:{...(cur.payments?.message||{}),contactUrl:$("#purl").value.trim(),contactDisplay:$("#pdisp").value.trim(),enabled:true},
+        processor:cur.payments?.processor||{enabled:false,provider:""},
+      },
+    })});
+    toast("Payments saved");
+  }catch(e){toast(e.message)}
+};
+
+async function boot(){
+  try{
+    const cfg=await api("/api/admin/config");
+    $("#sdisc").value=cfg.discount??50;
+    const p=cfg.payments||{};
+    $("#pfee").value=p.messageFee??1;
+    $("#paddr").value=p.crypto?.address||"";
+    $("#plabel").value=p.crypto?.label||"USDT";
+    $("#pnet").value=p.crypto?.network||"TRC20";
+    $("#purl").value=p.message?.contactUrl||"";
+    $("#pdisp").value=p.message?.contactDisplay||"";
+    await loadStats();
+    await loadBrandAdmin();
+  }catch(e){toast(e.message);sessionStorage.removeItem("fr_admin_pass")}
+}
+
+if(PASS){api("/api/admin/verify",{method:"POST",body:JSON.stringify({password:PASS})}).then(()=>{
+  $("#login").classList.add("hidden");$("#app").classList.remove("hidden");boot();
+}).catch(()=>{PASS=""})}
+</script>
+</body>
+</html>

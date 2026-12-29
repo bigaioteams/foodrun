@@ -1,0 +1,22 @@
+# Optional: Render Blueprint — or set the same values in the dashboard manually.
+services:
+  - type: web
+    name: foodrun
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: AUTO_SYNC_BRANDS
+        value: "1"
+      - key: FOODRUN_API_KEY
+        sync: false
+      - key: FOODRUN_ADMIN_PASS
+        sync: false
+    disk:
+      name: foodrun-data
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1
