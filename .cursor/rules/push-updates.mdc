@@ -1,10 +1,15 @@
 ---
-description: Push FoodRun changes to GitHub after each meaningful update
+description: Commit, push GitHub, and deploy FoodRun on Render after each update
 alwaysApply: true
 ---
 
 When you finish a batch of FoodRun code changes the user asked for:
 
-1. Commit on `main` with a clear message (do not commit secrets or `data/store-config.json`).
+1. Commit on `main` with a clear message. Never commit secrets or `data/store-config.json`.
 2. Push to `origin` (`bigaioteams/foodrun`) unless the user says not to.
-3. Mention that Render will pick up the deploy (auto-deploy on push when enabled).
+3. **Always deploy on Render** — do not assume GitHub auto-deploy ran:
+   - Render service: `foodrun` (`srv-dcq09gjl550s73a11ulg`), custom domain https://aiogrub.com
+   - Use Render MCP: `trigger_deploy` for that service ID, then `get_deploy` or `list_deploys` until status is `live` (or report failure).
+4. Tell the user: commit hash, that push + Render deploy were done, and to hard-refresh the site.
+
+The user wants this done automatically every time; they should not have to ask “did you push/deploy?”
