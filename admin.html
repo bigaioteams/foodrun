@@ -225,7 +225,7 @@ async function loadStats(){
   renderWoolixStrip(w);
   const {orders}=await api("/api/admin/orders?limit=8");
   if(!orders.length)$("#recent").innerHTML="<p style='color:var(--dim)'>No orders yet.</p>";
-  else $("#recent").innerHTML=`<div class="admin-table-wrap">${orderTable(orders)}</div>`;
+  else{$("#recent").innerHTML=`<div class="admin-table-wrap">${orderTable(orders)}</div>`;bindCryptoConfirmButtons();bindOrderDetailButtons();}
 }
 
 function woolixOrderCost(o){
@@ -265,7 +265,8 @@ function orderTable(rows){
     const showConfirm=cryptoNeedsAdminAction(o);
     const actLabel=o.job_id?"Confirm payment":"Confirm & place";
     const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm" data-confirm-crypto="${esc(cid)}" title="Refresh NOWPayments and place if needed" style="font-size:12px;padding:6px 10px;white-space:nowrap">${actLabel}</button>`:"";
-    const details=o.job_id?`<button type="button" class="btn ghost order-details" data-view-job="${esc(o.job_id)}" style="font-size:12px;padding:6px 10px;white-space:nowrap;margin-top:4px">Details</button>`:"";
+    const details=o.job_id?`<button type="button" class="btn order-details" data-view-job="${esc(o.job_id)}" style="font-size:12px;padding:6px 10px;white-space:nowrap">Order &amp; receipt</button>`:"";
+    const actions=(act||details)?`<div class="admin-order-actions">${details}${act}</div>`:"";
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(st)}</span></td>
@@ -276,7 +277,7 @@ function orderTable(rows){
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
     <td>${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<br><span style="font-size:11px;color:var(--dim)">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · ${esc(o.nowpayments_payment_id)}`:""}</span>${payExtra}`:""}${!o.payment_method&&o.crypto_checkout_id?payExtra:""}</td>
     <td>${esc(o.user_email||o.customer_name||"—")}</td>
-    <td>${act}${details}</td>
+    <td class="admin-order-act">${actions}</td>
   </tr>`;}).join("")}</tbody></table>`;
 }
 function adminDetailRows(d){
