@@ -3,7 +3,7 @@ services:
   - type: web
     name: foodrun
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /api/health
@@ -16,7 +16,3 @@ services:
         sync: false
       - key: FOODRUN_ADMIN_PASS
         sync: false
-    disk:
-      name: foodrun-data
-      mountPath: /opt/render/project/src/data
-      sizeGB: 1
