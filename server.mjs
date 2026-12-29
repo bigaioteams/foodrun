@@ -372,6 +372,85 @@ function adminOk(req) {
   return h === ADMIN_PASS;
 }
 
+function findLoggedOrder(jobId) {
+  const jid = String(jobId || "").trim();
+  if (!jid) return null;
+  return readOrders().find((o) => String(o.job_id) === jid) || null;
+}
+
+function orderOwnedByUser(order, user) {
+  if (!order || !user) return false;
+  if (order.user_id && order.user_id === user.id) return true;
+  const em = String(user.email || "").toLowerCase();
+  return Boolean(em && String(order.user_email || "").toLowerCase() === em);
+}
+
+function canAccessOrderJob(req, res, jobId) {
+  if (adminOk(req)) return { ok: true, admin: true, order: findLoggedOrder(jobId) };
+  const user = sessionUser(req);
+  if (!user) {
+    res.status(401).json({ error: "Sign in to view this order." });
+    return { ok: false };
+  }
+  const order = findLoggedOrder(jobId);
+  if (!order || !orderOwnedByUser(order, user)) {
+    res.status(403).json({ error: "Not your order." });
+    return { ok: false };
+  }
+  return { ok: true, user, order };
+}
+
+async function fetchWoolixOrder(jobId) {
+  if (!API_KEY) return { ok: false, error: "FOODRUN_API_KEY is not set on the server." };
+  try {
+    const upstream = await fetch(`${API_BASE}/food/api/v1/orders/${encodeURIComponent(jobId)}`, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}` },
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return {
+        ok: false,
+        status: upstream.status,
+        error: data.error || data.message || `Woolix HTTP ${upstream.status}`,
+        data,
+      };
+    }
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: e.message || "Could not reach Woolix." };
+  }
+}
+
+function syncLoggedOrderFromWoolix(jobId, woolixBody) {
+  const logged = findLoggedOrder(jobId);
+  if (!logged || !woolixBody) return logged;
+  const st = String(woolixBody.status || "").toLowerCase();
+  let logStatus = logged.status;
+  if (st === "confirmed") logStatus = "confirmed";
+  else if (st === "failed") logStatus = "failed";
+  else if (st && st !== "dry_run") logStatus = "queued";
+  const r = woolixBody.receipt || {};
+  const items = Array.isArray(r.items) ? r.items.join(", ") : "";
+  return upsertOrder(DATA_DIR, {
+    ...logged,
+    job_id: jobId,
+    status: logStatus,
+    order_ref: r.order_id || r.order_ref || logged.order_ref || "",
+    customer_name: r.customer_name || logged.customer_name || "",
+    total: r.total ?? logged.total,
+    subtotal: r.subtotal ?? logged.subtotal,
+    items_summary: items || logged.items_summary || "",
+    tax: r.tax ?? logged.tax,
+    credits_used: woolixBody.credit_used ?? woolixBody.credits_used ?? logged.credits_used,
+    credits_remaining: woolixBody.credit_remaining ?? woolixBody.credits_remaining ?? logged.credits_remaining,
+    error:
+      st === "failed"
+        ? String(woolixBody.error || woolixBody.message || logged.error || "failed")
+        : logged.error || "",
+    logged_at: new Date().toISOString(),
+  });
+}
+
 const app = express();
 app.use(express.json({ limit: "256kb" }));
 
@@ -678,6 +757,72 @@ app.post("/api/admin/sync-brands", async (req, res) => {
     res.json({ ok: true, meta });
   } catch (e) {
     res.status(502).json({ error: e.message || "Sync failed" });
+  }
+});
+
+/** Live Woolix status + receipt readiness (customer owns order, or admin). */
+app.get("/api/orders/:jobId/status", async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  if (!jobId) {
+    res.status(400).json({ error: "job_id required" });
+    return;
+  }
+  const access = canAccessOrderJob(req, res, jobId);
+  if (!access.ok) return;
+
+  const woolix = await fetchWoolixOrder(jobId);
+  if (!woolix.ok) {
+    res.status(woolix.status === 404 ? 404 : 502).json({
+      error: woolix.error || "Could not load order from Woolix",
+      woolix: woolix.data || null,
+    });
+    return;
+  }
+  const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || access.order || findLoggedOrder(jobId);
+  const st = woolix.data.status;
+  res.json({
+    ok: true,
+    job_id: jobId,
+    status: st,
+    receipt_ready: st === "confirmed",
+    woolix: woolix.data,
+    order,
+  });
+});
+
+app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  if (!jobId) {
+    res.status(400).json({ error: "job_id required" });
+    return;
+  }
+  const access = canAccessOrderJob(req, res, jobId);
+  if (!access.ok) return;
+
+  const woolix = await fetchWoolixOrder(jobId);
+  if (!woolix.ok) {
+    res.status(502).json({ error: woolix.error || "Could not verify order" });
+    return;
+  }
+  if (woolix.data.status !== "confirmed") {
+    res.status(404).json({ error: "Receipt not ready — restaurant has not confirmed yet (still queued)." });
+    return;
+  }
+
+  try {
+    const img = await fetch(`${API_BASE}/food/api/v1/orders/${encodeURIComponent(jobId)}/receipt.png`, {
+      headers: { Authorization: `Bearer ${API_KEY}` },
+    });
+    if (!img.ok) {
+      res.status(502).json({ error: "Woolix receipt image not available" });
+      return;
+    }
+    const buf = Buffer.from(await img.arrayBuffer());
+    res.setHeader("Content-Type", img.headers.get("content-type") || "image/png");
+    res.setHeader("Cache-Control", "private, max-age=120");
+    res.send(buf);
+  } catch (e) {
+    res.status(502).json({ error: e.message || "Receipt download failed" });
   }
 });
 

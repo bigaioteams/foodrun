@@ -265,6 +265,7 @@ function orderTable(rows){
     const showConfirm=cryptoNeedsAdminAction(o);
     const actLabel=o.job_id?"Confirm payment":"Confirm & place";
     const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm" data-confirm-crypto="${esc(cid)}" title="Refresh NOWPayments and place if needed" style="font-size:12px;padding:6px 10px;white-space:nowrap">${actLabel}</button>`:"";
+    const details=o.job_id?`<button type="button" class="btn ghost order-details" data-view-job="${esc(o.job_id)}" style="font-size:12px;padding:6px 10px;white-space:nowrap;margin-top:4px">Details</button>`:"";
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(st)}</span></td>
@@ -275,8 +276,67 @@ function orderTable(rows){
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
     <td>${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<br><span style="font-size:11px;color:var(--dim)">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · ${esc(o.nowpayments_payment_id)}`:""}</span>${payExtra}`:""}${!o.payment_method&&o.crypto_checkout_id?payExtra:""}</td>
     <td>${esc(o.user_email||o.customer_name||"—")}</td>
-    <td>${act}</td>
+    <td>${act}${details}</td>
   </tr>`;}).join("")}</tbody></table>`;
+}
+function adminDetailRows(d){
+  const live=d.woolix||{};
+  const o=d.order||{};
+  const r=live.receipt||{};
+  return [
+    ["Live status",live.status||"—"],
+    ["Logged status",o.status||"—"],
+    ["Restaurant",r.vendor_name||o.brand_name],
+    ["Store",r.store_address||o.store_name],
+    ["Customer",o.user_email||o.customer_name||r.customer_name],
+    ["Items",(r.items||[]).join(", ")||o.items_summary],
+    ["Total",r.total||o.customer_total],
+    ["Order #",r.order_id||r.order_ref||o.order_ref],
+    ["Job",d.job_id||o.job_id],
+  ].filter(([,v])=>v!=null&&v!==""&&v!=="—");
+}
+async function adminOrderDetails(jobId){
+  try{
+    const d=await api("/api/orders/"+encodeURIComponent(jobId)+"/status");
+    const st=d.status;
+    const rows=adminDetailRows(d);
+    const queued=st==="queued"?`<p class="lede" style="margin:0 0 12px">Queued = with the restaurant. Confirmation image loads when live status is <strong>confirmed</strong>.</p>`:"";
+    const img=st==="confirmed"?`<div id="admreceiptwrap" style="margin-top:12px"><p style="font-size:12px;color:var(--dim);margin:0 0 8px">Confirmation image</p><img id="admreceipt" alt="Receipt" style="max-width:100%;border-radius:10px;border:1px solid var(--line)"></div>`:"";
+    const html=`<h3>Order details</h3>${queued}
+      <div class="admin-table-wrap" style="margin:12px 0"><table class="admin-table"><tbody>
+      ${rows.map(([k,v])=>`<tr><td style="color:var(--dim);width:38%">${esc(k)}</td><td><strong>${esc(v)}</strong></td></tr>`).join("")}
+      </tbody></table></div>${img}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        ${st==="confirmed"?`<button type="button" class="btn" id="admrecdl">Download confirmation PNG</button>`:""}
+        <button type="button" class="btn ghost" id="admrecref">Refresh from Woolix</button>
+      </div>`;
+    const el=document.createElement("div");
+    el.className="admin-modal-backdrop";
+    el.innerHTML=`<div class="admin-panel" style="max-width:520px;width:calc(100% - 24px);max-height:90vh;overflow:auto;margin:auto">${html}<button type="button" class="btn ghost" id="admclose" style="width:100%;margin-top:12px">Close</button></div>`;
+    el.onclick=e=>{if(e.target===el)el.remove();};
+    document.body.appendChild(el);
+    el.querySelector("#admclose")?.addEventListener("click",()=>el.remove());
+    el.querySelector("#admrecref")?.addEventListener("click",()=>{el.remove();adminOrderDetails(jobId);});
+    if(st==="confirmed"){
+      fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{headers:hdr()})
+        .then(r=>{if(!r.ok)throw new Error();return r.blob();})
+        .then(b=>{const im=el.querySelector("#admreceipt");if(im)im.src=URL.createObjectURL(b);})
+        .catch(()=>{const w=el.querySelector("#admreceiptwrap");if(w)w.innerHTML=`<p style="color:var(--dim)">Could not load image.</p>`;});
+      el.querySelector("#admrecdl")?.addEventListener("click",()=>{
+        fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{headers:hdr()})
+          .then(r=>r.blob()).then(b=>{
+            const a=document.createElement("a");
+            a.href=URL.createObjectURL(b);a.download="receipt-"+jobId.slice(0,8)+".png";a.click();
+          });
+      });
+    }
+    await loadOrders();
+  }catch(e){toast(e.message,1);}
+}
+function bindOrderDetailButtons(){
+  document.querySelectorAll("[data-view-job]").forEach(btn=>{
+    btn.onclick=()=>adminOrderDetails(btn.dataset.viewJob);
+  });
 }
 async function adminConfirmCrypto(checkoutId,btn){
   if(btn)btn.disabled=true;
@@ -420,6 +480,7 @@ async function loadOrders(){
   const {orders}=await api("/api/admin/orders"+q);
   $("#ordtable-wrap").innerHTML=orders.length?`<div class="admin-table-wrap">${orderTable(orders)}</div>`:"<p style='color:var(--dim)'>No matching orders.</p>";
   bindCryptoConfirmButtons();
+  bindOrderDetailButtons();
 }
 $("#reford").onclick=loadOrders;
 $("#filt").onchange=loadOrders;

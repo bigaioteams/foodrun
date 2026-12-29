@@ -250,6 +250,86 @@ function orderStatusLabel(st){
   const m={confirmed:"Confirmed",queued:"Preparing",awaiting_crypto:"Awaiting crypto payment",crypto_paid:"Crypto paid · placing order",failed:"Failed"};
   return m[st]||st||"—";
 }
+function orderDetailRows(live,order){
+  const r=live?.receipt||{};
+  const o=order||{};
+  return [
+    ["Status",live?.status||o.status],
+    ["Restaurant",r.vendor_name||o.brand_name||o.brand],
+    ["Store",r.store_address||o.store_name],
+    ["Customer",r.customer_name||o.customer_name||o.user_email],
+    ["Ready",r.ready_time],
+    ["Items",(r.items||[]).join(", ")||o.items_summary],
+    ["Total",r.total||o.customer_total||o.total],
+    ["Order #",r.order_id||r.order_ref||o.order_ref],
+    ["Job ID",live?.job_id||o.job_id],
+  ].filter(([,v])=>v!=null&&v!=="");
+}
+function orderDetailPanelHtml(payload){
+  const live=payload.woolix||payload;
+  const order=payload.order||{};
+  const st=live?.status||payload.status||order.status;
+  const rows=orderDetailRows(live,order);
+  const queuedNote=st==="queued"?`<p class="payhint" style="margin:0 0 12px">Queued — with the restaurant. Confirmation image appears when status is <strong>confirmed</strong>.</p>`:"";
+  const receiptBlock=st==="confirmed"?`
+    <div class="receipt" id="ordreceiptimg-wrap">
+      <p class="paysum-title">Confirmation</p>
+      <img id="ordreceiptimg" alt="Order confirmation" style="max-width:100%;border-radius:12px;border:1px solid var(--line)">
+    </div>
+`:"";
+  return `${queuedNote}
+    <div class="receipt">${rows.map(([k,v])=>`<div class="r"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")}</div>
+    ${receiptBlock}
+    <div class="btnrow" style="margin-top:12px">
+      ${st==="confirmed"?`<button type="button" class="btn ghost" id="orddlpng">Download confirmation</button>`:""}
+      <button type="button" class="btn" id="ordtracklive">${st==="confirmed"||st==="failed"?"Open full receipt":"Refresh & track"}</button>
+    </div>`;
+}
+function loadReceiptImage(jobId){
+  const img=$("#ordreceiptimg");
+  if(!img)return;
+  fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{credentials:"same-origin"})
+    .then(r=>{if(!r.ok)throw new Error("Receipt not ready");return r.blob();})
+    .then(b=>{img.src=URL.createObjectURL(b);img.classList.remove("hidden");})
+    .catch(()=>{const w=$("#ordreceiptimg-wrap");if(w)w.innerHTML=`<p class="payhint warn">Confirmation image not available yet.</p>`;});
+}
+function bindOrderDetailActions(jobId,payload){
+  $("#orddlpng")?.addEventListener("click",()=>{
+    fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{credentials:"same-origin"})
+      .then(r=>r.blob()).then(b=>{
+        const a=document.createElement("a");
+        a.href=URL.createObjectURL(b);a.download="receipt-"+jobId.slice(0,8)+".png";a.click();
+      }).catch(()=>toast("Could not download",1));
+  });
+  $("#ordtracklive")?.addEventListener("click",()=>{
+    const st=payload.status||payload.woolix?.status;
+    closeSheet();
+    S.job=jobId;
+    if(st==="confirmed")fetchJobLive().then(d=>renderReceipt(d)).catch(()=>startTrack(jobId));
+    else if(st==="failed")fetchJobLive().then(d=>renderFailed(d)).catch(()=>startTrack(jobId));
+    else startTrack(jobId);
+  });
+}
+function openCustomerOrderDetail(jobId){
+  sheet(`<h3>Order details</h3><p class="sub">Job <code>${esc(jobId)}</code></p><div id="orddet">Loading…</div>`,
+  ()=>{});
+  fetch("/api/orders/"+encodeURIComponent(jobId)+"/status",{credentials:"same-origin"})
+    .then(r=>r.json().then(d=>({ok:r.ok,d})))
+    .then(({ok,d})=>{
+      if(!ok)throw new Error(d.error||"Could not load order");
+      $("#orddet").innerHTML=orderDetailPanelHtml(d);
+      if(d.receipt_ready)loadReceiptImage(jobId);
+      bindOrderDetailActions(jobId,d);
+    })
+    .catch(e=>{if($("#orddet"))$("#orddet").innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
+}
+function fetchJobLive(){
+  if(S.user){
+    return fetch("/api/orders/"+encodeURIComponent(S.job)+"/status",{credentials:"same-origin"})
+      .then(r=>r.json().then(d=>{if(!r.ok)throw new Error(d.error||"Could not load order");return d.woolix;}));
+  }
+  return api("/food/api/v1/orders/"+encodeURIComponent(S.job));
+}
 function openOrderHistory(){
   if(!S.user){openAuth("login");return;}
   sheet(`<h3>Your orders</h3><p class="sub">Recent orders on this account.</p><div id="orderhist">Loading…</div>`,
@@ -271,29 +351,14 @@ function openOrderHistory(){
             <strong>${esc(o.brand_name||o.brand||"Order")}</strong>
             <span class="orderhist-meta">${esc(o.store_name||"")} · ${esc(orderStatusLabel(st))}${o.customer_total?` · ${esc(o.customer_total)}`:""}</span>
             <span class="badge ${cls}">${esc(st)}</span>
+            ${o.job_id?`<span class="orderhist-meta" style="margin-top:6px">Tap for details &amp; confirmation</span>`:""}
           </button>`;
         }).join("");
         box.querySelectorAll(".orderhist-row").forEach(btn=>{
           btn.onclick=()=>{
             const jid=btn.dataset.job;
-            const ord=rows.find(x=>String(x.job_id)===String(jid));
-            const ost=ord?.status||"queued";
             if(!jid){toast("No tracking ID yet — refresh in a minute",1);return;}
-            closeSheet();
-            S.job=jid;
-            try{
-              const raw=sessionStorage.getItem(ORDER_KEY);
-              const cur=raw?JSON.parse(raw):{};
-              sessionStorage.setItem(ORDER_KEY,JSON.stringify({...cur,jobId:jid,phase:ost==="confirmed"?"confirmed":ost==="failed"?"failed":"polling"}));
-            }catch(_){}
-            setStep(5);
-            if(ost==="confirmed"||ost==="failed"){
-              api("/food/api/v1/orders/"+encodeURIComponent(jid)).then(d=>{
-                if(d.status==="confirmed")renderReceipt(d);
-                else if(d.status==="failed")renderFailed(d);
-                else startTrack(jid);
-              }).catch(()=>startTrack(jid));
-            }else startTrack(jid);
+            openCustomerOrderDetail(jid);
           };
         });
       })
@@ -511,7 +576,7 @@ async function restoreActiveOrder(ord){
   setStep(5,{skipHistory:true,silent:true,noScroll:true});
   restoringSession=false;
   try{
-    const d=await api("/food/api/v1/orders/"+encodeURIComponent(S.job));
+    const d=await fetchJobLive();
     const stt=d.status;
     if(stt==="confirmed"){renderReceipt(d);return true}
     if(stt==="failed"){await reportJobStatus("failed",d);renderFailed(d);return true}
@@ -1422,7 +1487,7 @@ function handleNpReturn(checkoutId){
 }
 function poll(){
   clearTimeout(S.pollTimer);
-  api("/food/api/v1/orders/"+encodeURIComponent(S.job))
+  fetchJobLive()
     .then(d=>{
       const stt=d.status;
       if(stt==="confirmed"){renderReceipt(d);return}
@@ -1471,8 +1536,13 @@ function renderReceipt(d){
   const dl=$("#dlrec");
   if(dl)dl.onclick=async()=>{
     try{
-      const rh=USE_PROXY?{}:{Authorization:"Bearer "+store.key};
-      const resp=await fetch(store.base+"/food/api/v1/orders/"+encodeURIComponent(S.job)+"/receipt.png",{headers:rh});
+      let resp;
+      if(S.user){
+        resp=await fetch("/api/orders/"+encodeURIComponent(S.job)+"/receipt.png",{credentials:"same-origin"});
+      }else{
+        const rh=USE_PROXY?{}:{Authorization:"Bearer "+store.key};
+        resp=await fetch(store.base+"/food/api/v1/orders/"+encodeURIComponent(S.job)+"/receipt.png",{headers:rh});
+      }
       const blob=await resp.blob();const a=document.createElement("a");
       a.href=URL.createObjectURL(blob);a.download="receipt.png";a.click();URL.revokeObjectURL(a.href);
     }catch{toast("Could not download receipt",1)}
