@@ -441,12 +441,21 @@ app.post("/api/auth/logout", (req, res) => {
 });
 
 app.get("/api/auth/me", (req, res) => {
-  const u = sessionUser(req);
-  if (!u) {
+  const cookies = parseCookies(req);
+  const tok = verifySessionToken(cookies.fr_session);
+  if (!tok) {
     res.status(401).json({ error: "Not signed in" });
     return;
   }
-  res.json({ user: u });
+  const row = findUserById(DATA_DIR, tok.userId);
+  if (!row) {
+    res.setHeader("Set-Cookie", clearSessionCookieHeader(httpsRequest(req)));
+    res.status(401).json({ error: "Session expired — sign in again." });
+    return;
+  }
+  const fresh = signSessionToken(row.id);
+  res.setHeader("Set-Cookie", sessionCookieHeader(fresh, httpsRequest(req)));
+  res.json({ user: publicUser(row) });
 });
 
 app.get("/api/zip/:zip", async (req, res) => {

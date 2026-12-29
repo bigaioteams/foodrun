@@ -237,27 +237,34 @@ function loadSession(){
     syncAuthUI();
   }).catch(()=>{S.user=null;syncAuthUI();});
 }
+const LAST_EMAIL_KEY="fr_last_email";
 function openAuth(mode){
   const login=mode!=="register";
+  let lastEmail="";try{lastEmail=localStorage.getItem(LAST_EMAIL_KEY)||"";}catch{}
   sheet(`<h3>${login?"Sign in":"Create account"}</h3>
-    <p class="sub">Pay with account balance after an admin adds funds.</p>
-    ${login?"":`<div class="field"><label>Name</label><input id="authname" placeholder="First name"></div>`}
-    <div class="field"><label>Email</label><input id="authemail" type="email" autocomplete="username" placeholder="you@example.com"></div>
-    <div class="field"><label>Password</label><input id="authpass" type="password" autocomplete=${login?"current-password":"new-password"} placeholder="6+ characters"></div>
-    <button class="btn" id="authgo" style="width:100%;margin-top:8px">${login?"Sign in":"Register"}</button>
-    <p class="payhint" style="margin-top:12px"><button type="button" class="btn ghost" id="authswitch" style="width:100%">${login?"Need an account? Register":"Already have one? Sign in"}</button></p>`,
+    <p class="sub">Pay with account balance after an admin adds funds. You stay signed in for 30 days on this device.</p>
+    <form id="authform" method="post" action="/api/auth/${login?"login":"register"}" autocomplete="on">
+    ${login?"":`<div class="field"><label>Name</label><input id="authname" name="name" autocomplete="name" placeholder="First name"></div>`}
+    <div class="field"><label>Email</label><input id="authemail" name="username" type="email" autocomplete="username" placeholder="you@example.com" value="${esc(lastEmail)}"></div>
+    <div class="field"><label>Password</label><input id="authpass" name="password" type="password" autocomplete=${login?"current-password":"new-password"} placeholder="6+ characters"></div>
+    <button class="btn" type="submit" id="authgo" style="width:100%;margin-top:8px">${login?"Sign in":"Register"}</button>
+    </form>
+  <p class="payhint" style="margin-top:12px;font-size:12px">Let your browser save your password when it asks — FoodRun never stores passwords, only a secure sign-in cookie.</p>
+    <p class="payhint" style="margin-top:8px"><button type="button" class="btn ghost" id="authswitch" style="width:100%">${login?"Need an account? Register":"Already have one? Sign in"}</button></p>`,
   ()=>{
     $("#authswitch").onclick=()=>{closeSheet();openAuth(login?"register":"login");};
-    $("#authgo").onclick=()=>{
+    $("#authform")?.addEventListener("submit",e=>{
+      e.preventDefault();
       const email=$("#authemail").value.trim(),password=$("#authpass").value;
       const body=login?{email,password}:{email,password,name:$("#authname")?.value.trim()};
       fetch("/api/auth/"+(login?"login":"register"),{
         method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
       }).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
         if(!ok)throw new Error(d.error||"Failed");
+        try{localStorage.setItem(LAST_EMAIL_KEY,email);}catch{}
         S.user=d.user;S.payMethod="balance";syncAuthUI();closeSheet();toast("Welcome, "+(d.user.name||d.user.email).split("@")[0]);
-      }).catch(e=>toast(e.message,1));
-    };
+      }).catch(er=>toast(er.message,1));
+    });
   });
 }
 $("#authbtn").onclick=()=>{
