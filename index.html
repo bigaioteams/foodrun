@@ -572,7 +572,35 @@ function applyPreviewQuote(q){
     service_fees:q.service_fees!=null?Number(q.service_fees):0,
     tip:q.tip!=null?Number(q.tip):0,
     api_subtotal:q.subtotal!=null?Number(q.subtotal):null,
+    api_total:q.total!=null?Number(q.total):null,
   };
+}
+function restaurantDueAtStore(){
+  const t=S.feeQuote?.api_total;
+  if(t==null||Number.isNaN(Number(t)))return null;
+  return round2(Number(t));
+}
+function needsRestaurantVcc(b){
+  if(!b?.card)return false;
+  const due=restaurantDueAtStore();
+  if(due==null)return false;
+  return due>0.01;
+}
+function syncCardFieldUI(b){
+  const wrap=$("#cardvcc-wrap");
+  if(!wrap)return;
+  const due=restaurantDueAtStore();
+  const need=needsRestaurantVcc(b);
+  wrap.classList.toggle("hidden",!need);
+  const hint=$("#cardnohint");
+  if(!hint)return;
+  let msg="";
+  if(b?.card){
+    if(due==null)msg="Checking whether a store card is needed after the $10 off…";
+    else if(!need)msg="No store card needed — the promo covers what 7-Eleven will charge.";
+  }
+  hint.textContent=msg;
+  hint.classList.toggle("hidden",!msg);
 }
 function checkoutBreakdownHtml(){
   const dispSub=S.cart.reduce((a,l)=>a+(l.menu!=null?l.menu:l.cost)*l.qty,0);
@@ -636,6 +664,7 @@ function bindQuoteRefresh(collect, onDone){
 function refreshCheckoutSheetTotals(){
   const box=$("#chkbreak");if(box)box.innerHTML=checkoutBreakdownHtml();
   const tot=$("#paytotal");if(tot)tot.textContent=money(customerCheckoutTotal());
+  syncCardFieldUI(brandCartInfo());
 }
 function itemsSummary(){return S.cart.map(l=>`${l.qty}× ${l.name}`).join(", ")}
 async function copyText(t){
@@ -1042,7 +1071,8 @@ function openReview(body){
       <div class="field"><label>Color</label><input id="cvcolor" placeholder="Blue"></div>`;
   }
   if(b.card&&(S.payMethod==="crypto"||S.payMethod==="balance")){
-    extra+=`<div class="field"><label>Card to pay remaining balance after discount</label>
+    extra+=`<p id="cardnohint" class="payhint hidden"></p>
+    <div id="cardvcc-wrap" class="field hidden"><label>Card to pay remaining balance at 7-Eleven</label>
       <input id="cardvcc" placeholder="4111222233334444,12/28,123,90210"></div>`;
   }
   const payTabs=`<div class="payblock">
@@ -1124,7 +1154,11 @@ function openReview(body){
       if(S.payMethod==="balance"){
         if(!S.user){toast("Sign in to use balance",1);openAuth("login");return}
         if(S.user.balance<customerCheckoutTotal()){toast("Insufficient balance",1);return}
-        if(b.card&&!p.vcc){toast("Card required to pay the remaining balance",1);return}
+        if(b.card){
+          const due=restaurantDueAtStore();
+          if(due==null){toast("Wait for the fee quote, then try again",1);return;}
+          if(needsRestaurantVcc(b)&&!p.vcc){toast("Card required to pay the remaining balance at the store",1);return;}
+        }
         $("#placebtn").disabled=true;$("#placebtn").textContent="Placing…";
         fetch("/api/orders/pay-balance",{
           method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
@@ -1146,7 +1180,11 @@ function openReview(body){
         }).catch(e=>{$("#placebtn").disabled=false;$("#placebtn").textContent="Place order";toast(e.message,1)});
         return;
       }
-      if(b.card&&!$("#cardvcc")?.value.trim()&&!p.vcc){toast("Card required to pay the remaining balance",1);return}
+      if(b.card){
+        const due=restaurantDueAtStore();
+        if(due==null){toast("Wait for the fee quote, then try again",1);return;}
+        if(needsRestaurantVcc(b)&&!$("#cardvcc")?.value.trim()&&!p.vcc){toast("Card required to pay the remaining balance at the store",1);return;}
+      }
       if(cryptoUsesNowpayments()){
         $("#placebtn").disabled=true;$("#placebtn").textContent="Opening payment…";
         fetch("/api/payments/nowpayments/checkout",{

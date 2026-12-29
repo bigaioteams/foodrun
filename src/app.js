@@ -164,6 +164,32 @@ function cartSubtotal() {
 function cartRetailTotal() {
   return S.cart.reduce((a, l) => a + (l.retail != null ? l.retail : l.cost) * l.qty, 0);
 }
+function restaurantDueAtStore() {
+  const t = S.feeQuote?.api_total;
+  if (t == null || Number.isNaN(Number(t))) return null;
+  return round2(Number(t));
+}
+function needsRestaurantVcc(b) {
+  if (!b?.card) return false;
+  const due = restaurantDueAtStore();
+  if (due == null) return false;
+  return due > 0.01;
+}
+function syncCardFieldUI(b) {
+  const wrap = $("#cardvcc-wrap");
+  if (!wrap) return;
+  wrap.classList.toggle("hidden", !needsRestaurantVcc(b));
+  const hint = $("#cardnohint");
+  if (!hint) return;
+  const due = restaurantDueAtStore();
+  let msg = "";
+  if (b?.card) {
+    if (due == null) msg = "Get a live quote to see if a store card is needed.";
+    else if (!needsRestaurantVcc(b)) msg = "No store card needed — the $10 promo covers the 7-Eleven charge.";
+  }
+  hint.textContent = msg;
+  hint.classList.toggle("hidden", !msg);
+}
 function brandCartInfo() {
   return brandBySlug[S.brand.slug];
 }
@@ -927,7 +953,8 @@ function openReview(body) {
       <div class="field"><label>Color</label><input id="cvcolor"></div>`;
   }
   if (b.card) {
-    extra += `<div class="field"><label>Card (remaining balance)</label><input id="cardvcc" placeholder="number,exp,cvv,zip"></div>`;
+    extra += `<p id="cardnohint" class="payhint hidden"></p>
+    <div id="cardvcc-wrap" class="field hidden"><label>Card to pay remaining balance at 7-Eleven</label><input id="cardvcc" placeholder="number,exp,cvv,zip"></div>`;
   }
   sheet(
     `<h3 id="sheettitle">Review order</h3>
@@ -991,6 +1018,8 @@ function openReview(body) {
             if (q.tax != null) h += `<div class="estrow"><span>Tax</span><span>${money(q.tax)}</span></div>`;
             if (q.delivery_fee != null) h += `<div class="estrow"><span>Delivery</span><span>${money(q.delivery_fee)}</span></div>`;
             h += `<div class="estrow total"><span>Your total</span><span>${money(cartRetailTotal())}</span></div>`;
+            S.feeQuote = { api_total: q.total != null ? Number(q.total) : null };
+            syncCardFieldUI(b);
             $("#estbox").innerHTML = h;
             $("#placebtn").disabled = false;
             $("#estbtn").disabled = false;
@@ -1002,9 +1031,16 @@ function openReview(body) {
       };
       $("#placebtn").onclick = () => {
         const p = collect();
-        if (b.card && !$("#cardvcc")?.value.trim() && !p.vcc) {
-          toast("Card required", 1);
-          return;
+        if (b.card) {
+          const due = restaurantDueAtStore();
+          if (due == null) {
+            toast("Get a live quote first", 1);
+            return;
+          }
+          if (needsRestaurantVcc(b) && !$("#cardvcc")?.value.trim() && !p.vcc) {
+            toast("Card required for the remaining store balance", 1);
+            return;
+          }
         }
         $("#placebtn").disabled = true;
         $("#placebtn").textContent = "Placing…";
