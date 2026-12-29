@@ -57,10 +57,11 @@
   <section id="tab-orders" class="hidden">
     <div class="admin-panel">
       <h3>Orders</h3>
-      <p class="lede">Filter by status; Woolix credit cost uses $0.25/credit.</p>
+      <p class="lede">Filter by status; Woolix credit cost uses $0.25/credit. For slow NOWPayments, use <strong>Confirm crypto</strong> to refresh payment status and place the order.</p>
       <div class="admin-toolbar">
         <select id="filt" aria-label="Order status">
-          <option value="">All statuses</option><option value="confirmed">Confirmed</option><option value="queued">Queued</option><option value="failed">Failed</option>
+          <option value="">All statuses</option><option value="confirmed">Confirmed</option><option value="queued">Queued</option>
+          <option value="crypto_paid">Crypto paid</option><option value="awaiting_crypto">Awaiting crypto</option><option value="failed">Failed</option>
         </select>
         <button type="button" class="btn ghost" id="reford">Refresh</button>
       </div>
@@ -238,12 +239,15 @@ function userLabel(u){
 function avatarLetter(u){return esc((userLabel(u)[0]||"?").toUpperCase());}
 function orderTable(rows){
   return `<table class="admin-table"><thead><tr>
-    <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th>
+    <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th><th></th>
   </tr></thead><tbody>${rows.map(o=>{
     const st=o.status;
     const badge=st==="confirmed"?"ok":st==="failed"?"fail":st==="awaiting_crypto"||st==="crypto_paid"?"wait":"";
     const payExtra=o.crypto_payment_status?`<br><span style="font-size:11px;color:var(--dim)">NP ${esc(o.crypto_payment_status)}</span>`:"";
     const cost=woolixOrderCost(o);
+    const cid=o.crypto_checkout_id||"";
+    const showConfirm=cid&&st!=="confirmed"&&(!o.job_id||st==="awaiting_crypto"||st==="crypto_paid");
+  const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm" data-confirm-crypto="${esc(cid)}" style="font-size:12px;padding:6px 10px;white-space:nowrap">Confirm crypto</button>`:"";
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(st)}</span></td>
@@ -254,7 +258,25 @@ function orderTable(rows){
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
     <td>${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<br><span style="font-size:11px;color:var(--dim)">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · ${esc(o.nowpayments_payment_id)}`:""}</span>${payExtra}`:""}${!o.payment_method&&o.crypto_checkout_id?payExtra:""}</td>
     <td>${esc(o.user_email||o.customer_name||"—")}</td>
+    <td>${act}</td>
   </tr>`;}).join("")}</tbody></table>`;
+}
+async function adminConfirmCrypto(checkoutId,btn){
+  if(btn)btn.disabled=true;
+  try{
+    const r=await fetch("/api/admin/crypto/confirm",{
+      method:"POST",headers:hdr(),body:JSON.stringify({checkout_id:checkoutId}),
+    });
+    const d=await r.json().catch(()=>({}));
+    if(r.ok&&d.ok){toast(d.message||"Order placed");await loadOrders();await loadStats();return;}
+    throw new Error(d.message||d.error||"Could not confirm payment");
+  }catch(e){toast(e.message,1);}
+  finally{if(btn)btn.disabled=false;}
+}
+function bindCryptoConfirmButtons(){
+  document.querySelectorAll("[data-confirm-crypto]").forEach(btn=>{
+    btn.onclick=()=>adminConfirmCrypto(btn.dataset.confirmCrypto,btn);
+  });
 }
 function renderWoolixStrip(w){
   const el=$("#woolixstrip");
@@ -380,6 +402,7 @@ async function loadOrders(){
   const q=f?`?status=${encodeURIComponent(f)}&limit=200`:"?limit=200";
   const {orders}=await api("/api/admin/orders"+q);
   $("#ordtable-wrap").innerHTML=orders.length?`<div class="admin-table-wrap">${orderTable(orders)}</div>`:"<p style='color:var(--dim)'>No matching orders.</p>";
+  bindCryptoConfirmButtons();
 }
 $("#reford").onclick=loadOrders;
 $("#filt").onchange=loadOrders;

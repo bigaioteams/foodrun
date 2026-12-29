@@ -17,6 +17,7 @@ import {
   markPendingFromIpn,
   readPending,
   startNowpaymentsCheckout,
+  syncPendingPaymentFromProvider,
 } from "./lib/crypto-checkout.mjs";
 import { isPaidStatus, nowpaymentsConfigured, verifyIpnSignature } from "./lib/nowpayments.mjs";
 import {
@@ -955,6 +956,92 @@ app.post("/api/admin/users/:userId/balance", (req, res) => {
 });
 
 /* ——— Admin API ——— */
+/** Admin: refresh NOWPayments status and place the Woolix order when paid. */
+app.post("/api/admin/crypto/confirm", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  let checkoutId = String(req.body?.checkout_id || "").trim();
+  const jobId = String(req.body?.job_id || "").trim();
+  if (!checkoutId && jobId) {
+    const byJob = findPendingByJobId(DATA_DIR, jobId);
+    if (byJob) checkoutId = byJob.id;
+  }
+  if (!checkoutId) {
+    res.status(400).json({ ok: false, outcome: "error", message: "checkout_id required" });
+    return;
+  }
+
+  const sync = await syncPendingPaymentFromProvider(DATA_DIR, checkoutId);
+  if (!sync.pending) {
+    res.status(404).json({ ok: false, outcome: "error", message: sync.error || "Checkout not found" });
+    return;
+  }
+
+  let p = sync.pending;
+  if (p.job_id) {
+    persistPendingCheckoutOrder(p, { status: "queued", job_id: p.job_id });
+    res.json({
+      ok: true,
+      outcome: "already_placed",
+      message: `Already placed — Woolix job ${p.job_id}`,
+      job_id: p.job_id,
+      payment_status: sync.remote_status || p.payment_status || "",
+      checkout_id: checkoutId,
+    });
+    return;
+  }
+
+  if (!sync.paid) {
+    const st = sync.remote_status || p.payment_status || "unknown";
+    const hint = sync.fetch_error ? ` (${sync.fetch_error})` : "";
+    res.status(422).json({
+      ok: false,
+      outcome: "awaiting_payment",
+      message: `Payment not confirmed yet — NOWPayments status: ${st}${hint}`,
+      payment_status: st,
+      checkout_id: checkoutId,
+    });
+    return;
+  }
+
+  try {
+    const result = await finalizeCheckout({
+      dataDir: DATA_DIR,
+      checkoutId,
+      placeWoolix: placeWoolixOrder,
+    });
+    if (result.ok && result.job_id) {
+      p = findPending(DATA_DIR, checkoutId);
+      persistPendingCheckoutOrder(p, { status: "queued", job_id: result.job_id });
+      res.json({
+        ok: true,
+        outcome: "placed",
+        message: `Success — restaurant order placed (Woolix job ${result.job_id})`,
+        job_id: result.job_id,
+        payment_status: result.payment_status || sync.remote_status || "",
+        checkout_id: checkoutId,
+      });
+      return;
+    }
+    res.status(422).json({
+      ok: false,
+      outcome: result.status || "awaiting_payment",
+      message: result.message || "Could not place order after payment",
+      payment_status: sync.remote_status || p.payment_status || "",
+      checkout_id: checkoutId,
+    });
+  } catch (e) {
+    res.status(502).json({
+      ok: false,
+      outcome: "error",
+      message: e.message || "Failed to place order",
+      checkout_id: checkoutId,
+    });
+  }
+});
+
 app.get("/api/admin/orders", (req, res) => {
   if (!adminOk(req)) {
     res.status(401).json({ error: "Unauthorized" });
