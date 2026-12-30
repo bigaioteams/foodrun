@@ -799,7 +799,9 @@ app.get("/api/zip/:zip", async (req, res) => {
   }
   try {
     const c = readStoreConfig();
-    const slugs = getMergedBrands(c.brands || []).map((b) => b.slug);
+    const slugs = getMergedBrands(c.brands || [])
+      .filter((b) => !isWoolixOfflineSlug(b.slug))
+      .map((b) => b.slug);
     const result = await getZipAvailability({
       zip,
       apiBase: API_BASE,
