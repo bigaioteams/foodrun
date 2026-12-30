@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=admin-premium3">
+<link rel="stylesheet" href="foodrun.css?v=admin-premium4">
 </head>
 <body class="admin-body">
 
@@ -126,8 +126,12 @@
         <input type="number" id="cvsmarkup" min="0" max="500" step="1" placeholder="0"></div>
       <p style="font-size:12px;color:var(--dim);margin:-4px 0 10px">Used when a fixed price below is blank (e.g. 50 = charge 1.5× Woolix cost).</p>
       <div class="field"><label>Fixed customer price per coupon face value ($ off)</label></div>
+      <p id="cvscosterr" class="hidden" style="font-size:12px;color:var(--warn);margin:0 0 10px"></p>
       <div id="cvsdenomgrid" class="admin-cvs-denom-grid"></div>
-      <button type="button" class="btn" id="cvssave">Save CVS pricing</button>
+      <div class="admin-toolbar" style="margin:0">
+        <button type="button" class="btn ghost" id="cvsrefcost">Refresh your costs</button>
+        <button type="button" class="btn" id="cvssave">Save CVS pricing</button>
+      </div>
     </div>
     <div class="admin-panel">
       <h3 style="margin:0 0 12px">Payments</h3>
@@ -256,7 +260,17 @@ async function loadStats(){
   else{$("#recent").innerHTML=`<div class="admin-table-wrap">${orderTable(orders)}</div>`;bindCryptoConfirmButtons();bindOrderDetailButtons();}
 }
 
+function isCvsOrder(o){
+  return o.brand==="cvs"||String(o.brand_name||"").toLowerCase()==="cvs"||String(o.items_summary||"").toLowerCase().includes("cvs");
+}
 function woolixOrderCost(o){
+  if(isCvsOrder(o)){
+    const w=Number(o.woolix_cost_usd);
+    if(Number.isFinite(w)&&w>0)return Math.round(w*100)/100;
+    const api=String(o.api_subtotal||"").replace(/[^0-9.]/g,"");
+    const p=Number(api);
+    if(Number.isFinite(p)&&p>0)return Math.round(p*100)/100;
+  }
   const used=Number(o.credits_used);
   if(!Number.isFinite(used)||used<=0)return null;
   const rate=0.25;
@@ -300,7 +314,7 @@ function orderTable(rows){
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(st)}</span></td>
     <td><strong>${esc(o.credits_used??"—")}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
-    <td>${cost!=null?"<strong>"+moneyNum(cost)+"</strong><br><span style=\"font-size:11px;color:var(--dim)\">"+esc(o.credits_used)+" cr × $0.25</span>":"—"}</td>
+    <td>${cost!=null?"<strong>"+moneyNum(cost)+"</strong>"+(isCvsOrder(o)?`<br><span style=\"font-size:11px;color:var(--dim)\">CVS wholesale</span>`:(o.credits_used!=null&&o.credits_used!==""?`<br><span style=\"font-size:11px;color:var(--dim)\">`+esc(o.credits_used)+" cr × $0.25</span>":"")):"—"}</td>
     <td>${esc(o.api_subtotal||o.subtotal||"—")}</td>
     <td>${esc(o.customer_total||o.total||"—")}</td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
@@ -587,27 +601,82 @@ $("#reford").onclick=loadOrders;
 $("#filt").onchange=loadOrders;
 
 const CVS_DENOMS=[2,3,4,5,6,7,8,9,10,12,15];
-function renderCvsDenomInputs(prices){
-  $("#cvsdenomgrid").innerHTML=CVS_DENOMS.map(d=>`
-    <label>
-      <span class="cvs-denom-lbl">$${d} off coupon</span>
-      <input type="number" min="0" step="0.01" data-cvs-denom="${d}" placeholder="auto" value="${prices&&prices[d]!=null?prices[d]:""}">
-    </label>`).join("");
+let cvsAdminCosts={};
+function cvsRetailPreview(denom,prices,markup){
+  const key=String(denom);
+  if(prices&&prices[key]!=null&&prices[denom]!=null){
+    const f=Number(prices[key]??prices[denom]);
+    if(Number.isFinite(f))return f;
+  }
+  if(prices&&prices[key]!=null){
+    const f=Number(prices[key]);
+    if(Number.isFinite(f))return f;
+  }
+  const cost=Number(cvsAdminCosts[key]?.cost);
+  if(!Number.isFinite(cost)||cost<=0)return null;
+  const m=Number(markup);
+  const pct=Number.isFinite(m)?m:0;
+  return Math.round(cost*(1+pct/100)*100)/100;
 }
+function renderCvsDenomInputs(prices){
+  const markup=Number($("#cvsmarkup")?.value??0);
+  $("#cvsdenomgrid").innerHTML=CVS_DENOMS.map(d=>{
+    const key=String(d);
+    const row=cvsAdminCosts[key];
+    const cost=row&&row.cost>0?moneyNum(row.cost):"—";
+    const prev=cvsRetailPreview(d,prices,markup);
+    const ph=prev!=null&&!Number.isNaN(prev)?String(prev):"auto";
+    const val=prices&&(prices[key]!=null||prices[d]!=null)?(prices[key]??prices[d]):"";
+    return `<label>
+      <span class="cvs-denom-lbl">$${d} off · your cost ${cost}</span>
+      <input type="number" min="0" step="0.01" data-cvs-denom="${d}" placeholder="${esc(ph)}" value="${val!==""?esc(String(val)):""}">
+      ${prev!=null?`<span class="cvs-denom-retail">At markup: ${moneyNum(prev)}</span>`:""}
+    </label>`;
+  }).join("");
+}
+async function loadCvsAdminCosts(opts={}){
+  const errEl=$("#cvscosterr");
+  try{
+    const r=await api("/api/admin/cvs/offers");
+    cvsAdminCosts=r.byOffer||{};
+    if(errEl){errEl.classList.add("hidden");errEl.textContent="";}
+    const cfg=await api("/api/admin/config").catch(()=>null);
+    renderCvsDenomInputs(cfg?.cvs?.prices||{});
+    if(!opts.silent)toast("CVS costs updated");
+  }catch(e){
+    if(errEl){errEl.textContent=e.message||"Could not load wholesale costs";errEl.classList.remove("hidden");}
+    if(!opts.silent)toast(e.message||"Could not load costs",1);
+  }
+}
+$("#cvsmarkup")?.addEventListener("input",()=>{
+  const cfgPrices={};
+  document.querySelectorAll("[data-cvs-denom]").forEach(inp=>{
+    const d=inp.dataset.cvsDenom;
+    const raw=inp.value.trim();
+    if(raw)cfgPrices[d]=Number(raw);
+  });
+  renderCvsDenomInputs(cfgPrices);
+});
+$("#cvsrefcost").onclick=()=>loadCvsAdminCosts();
 $("#cvssave").onclick=async()=>{
   try{
     const prices={};
-    document.querySelectorAll("[data-cvs-denom]").forEach(inp=>{
+    CVS_DENOMS.forEach(d=>{
+      const inp=document.querySelector(`[data-cvs-denom="${d}"]`);
+      if(!inp)return;
       const raw=inp.value.trim();
       if(!raw)return;
       const n=Number(raw);
-      if(!Number.isFinite(n)||n<0)throw new Error("Invalid price for $"+inp.dataset.cvsDenom+" off");
-      prices[inp.dataset.cvsDenom]=n;
+      if(!Number.isFinite(n)||n<0)throw new Error("Invalid price for $"+d+" off");
+      prices[String(d)]=n;
     });
     const markup=Number($("#cvsmarkup").value);
     if(!Number.isFinite(markup)||markup<0||markup>500)throw new Error("Markup must be 0–500");
-    await api("/api/admin/config",{method:"PUT",body:JSON.stringify({cvs:{markupPercent:markup,prices}})});
+    const r=await api("/api/admin/config",{method:"PUT",body:JSON.stringify({cvs:{markupPercent:markup,prices,replacePrices:true}})});
+    $("#cvsmarkup").value=r.config?.cvs?.markupPercent??markup;
+    renderCvsDenomInputs(r.config?.cvs?.prices||prices);
     toast("CVS pricing saved");
+    void loadCvsAdminCosts({silent:true});
   }catch(e){toast(e.message)}
 };
 $("#ssave").onclick=async()=>{
@@ -641,6 +710,7 @@ async function boot(){
     const cvs=cfg.cvs||{};
     $("#cvsmarkup").value=cvs.markupPercent??0;
     renderCvsDenomInputs(cvs.prices||{});
+    void loadCvsAdminCosts({silent:true});
     const p=cfg.payments||{};
     $("#pcryptomode").value=p.crypto?.mode||"nowpayments";
     $("#ppaycur").value=p.crypto?.payCurrency||"";

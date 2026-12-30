@@ -14,6 +14,7 @@ import {
   customerPriceForOffer,
   extractCvsCoupons,
   woolixCvsOrderId,
+  woolixOfferCostUsd,
   isCvsOfferSoldOut,
   mergeCvsConfig,
   normalizeCvsPurchasePatch,
@@ -249,7 +250,9 @@ function writeStoreConfig(patch) {
     const incoming = normalizeCvsPurchasePatch(patch.cvs) || prev;
     next.cvs = {
       markupPercent: incoming.markupPercent,
-      prices: { ...prev.prices, ...incoming.prices },
+      prices: patch.cvs.replacePrices
+        ? { ...incoming.prices }
+        : { ...prev.prices, ...incoming.prices },
     };
   } else if (cur.cvs) next.cvs = mergeCvsConfig(cur.cvs);
   if (patch?.discount != null || patch?.cvs) next.config_updated_at = new Date().toISOString();
@@ -1113,6 +1116,9 @@ app.post("/api/cvs/purchase", async (req, res) => {
     if (!coupons.length) {
       console.warn("CVS purchase: no coupons in Woolix response", { woolixOrderId, status: order.status });
     }
+    const unitCost = woolixOfferCostUsd(order) > 0 ? woolixOfferCostUsd(order) : woolixOfferCostUsd(row);
+    const woolixCost = roundPrice(unitCost * qty);
+    const creditsUsed = order.credit_used ?? order.credits_used ?? order.credits ?? null;
     upsertOrder(DATA_DIR, {
       id: randomUUID(),
       logged_at: new Date().toISOString(),
@@ -1127,6 +1133,10 @@ app.post("/api/cvs/purchase", async (req, res) => {
       payment_method: "balance",
       balance_charged: total,
       customer_total: moneyUsd(total),
+      woolix_cost_usd: woolixCost > 0 ? woolixCost : null,
+      api_subtotal: woolixCost > 0 ? moneyUsd(woolixCost) : null,
+      credits_used: creditsUsed,
+      credits_remaining: order.credit_remaining ?? order.credits_remaining ?? null,
       user_id: user.id,
       user_email: user.email,
       cvs_coupons: coupons,
@@ -1583,6 +1593,31 @@ app.get("/api/admin/stats", (req, res) => {
     user_count: users.length,
     woolix: woolixSummary(),
   });
+});
+
+app.get("/api/admin/cvs/offers", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const woolix = await fetchCvsOffersUpstream();
+  if (!woolix.ok) {
+    res.status(woolix.status === 503 ? 503 : 502).json({ error: woolix.error || "Could not load CVS offers" });
+    return;
+  }
+  const cvsCfg = mergeCvsConfig(readStoreConfig().cvs);
+  const byOffer = {};
+  for (const o of woolix.data.offers || []) {
+    const denom = Number(o.offer);
+    if (!Number.isFinite(denom) || denom <= 0) continue;
+    const cost = woolixOfferCostUsd(o);
+    byOffer[String(denom)] = {
+      cost,
+      customerPrice: customerPriceForOffer(o, cvsCfg),
+      available: o.available != null ? Number(o.available) : null,
+    };
+  }
+  res.json({ ok: true, byOffer });
 });
 
 app.get("/api/admin/config", (req, res) => {
