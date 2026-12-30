@@ -590,8 +590,9 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 /* ——— Admin dashboard ——— */
 .admin-body {
   font-family: var(--font);
-}
-.admin-body {
+  color-scheme: dark;
+  --dim: #8b8b96;
+  --panel2: var(--surface);
   background:
     radial-gradient(1200px 500px at 10% -10%, rgba(255, 122, 69, 0.14), transparent 55%),
     radial-gradient(900px 400px at 100% 0%, rgba(99, 102, 241, 0.08), transparent 50%),
@@ -656,11 +657,7 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 .admin-search {
   display: flex; gap: 10px; margin-bottom: 16px; align-items: stretch;
 }
-.admin-search input {
-  flex: 1; min-width: 0; padding: 12px 16px; border-radius: 12px;
-  border: 1px solid var(--line); background: var(--panel2); color: inherit; font-size: 14px;
-}
-.admin-search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255, 122, 69, 0.15); }
+.admin-search input { flex: 1; min-width: 0; }
 .admin-users-layout {
   display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start;
 }
@@ -693,10 +690,6 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
   transition: 0.15s;
 }
 .admin-chip-row button:hover { border-color: var(--accent); background: rgba(255, 122, 69, 0.12); color: var(--accent); }
-.admin-wallet .field label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-.admin-wallet .field input {
-  border-radius: 12px; padding: 12px 14px; background: rgba(0, 0, 0, 0.25); border: 1px solid var(--line);
-}
 .admin-wallet .btn { width: 100%; margin-top: 14px; padding: 14px; border-radius: 14px; font-size: 15px; font-weight: 700; }
 .admin-ledger-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 20px 0 8px; }
 .admin-ledger {
@@ -769,54 +762,69 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 .admin-toolbar {
   display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 16px;
 }
-.admin-toolbar select {
-  padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
-  background: var(--panel2); color: inherit; font-size: 14px; min-width: 160px;
-}
+.admin-toolbar select { min-width: 160px; }
 
-/* Admin inputs — explicit colors (avoid browser white fields + invisible text) */
-.admin-body .admin-panel input:not([type="checkbox"]):not([type="radio"]),
-.admin-body .admin-panel select,
-.admin-body .admin-login-card input {
+/* —— Admin form controls (one theme everywhere) —— */
+.admin-body .field { margin: 12px 0; }
+.admin-body .field label,
+.admin-cvs-denom-grid .cvs-denom-lbl {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.admin-body input:not([type="checkbox"]):not([type="radio"]),
+.admin-body select,
+.admin-body textarea {
   width: 100%;
   padding: 12px 14px;
-  color: var(--text);
-  background: var(--bg-soft);
-  border: 1px solid var(--line);
   border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text);
   font-size: 14px;
   font-weight: 600;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.admin-body .admin-panel input::placeholder,
-.admin-body .admin-login-card input::placeholder {
+.admin-body input::placeholder,
+.admin-body textarea::placeholder {
   color: var(--muted);
   opacity: 1;
   font-weight: 500;
 }
-.admin-body .admin-panel input:focus,
-.admin-body .admin-panel select:focus,
-.admin-body .admin-login-card input:focus {
+.admin-body input:focus,
+.admin-body select:focus,
+.admin-body textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(255, 122, 69, 0.15);
 }
+.admin-body input:-webkit-autofill,
+.admin-body input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text);
+  box-shadow: 0 0 0 1000px rgba(0, 0, 0, 0.45) inset;
+  caret-color: var(--text);
+}
+.admin-body select {
+  cursor: pointer;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 18px) calc(50% - 3px), calc(100% - 12px) calc(50% - 3px);
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+  padding-right: 36px;
+}
 .admin-cvs-denom-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin: 10px 0 14px;
 }
-.admin-cvs-denom-grid label { font-size: 12px; display: block; }
-.admin-cvs-denom-grid label span {
-  color: var(--dim);
-  display: block;
-  margin-bottom: 4px;
-  font-weight: 600;
-}
-.admin-cvs-denom-grid input {
-  padding: 10px 12px !important;
-  font-size: 14px !important;
-}
+.admin-cvs-denom-grid label { display: block; margin: 0; }
 
 .userbal {
   font-size: 13px; font-weight: 700; color: var(--text);

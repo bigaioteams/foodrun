@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=admin-premium2">
+<link rel="stylesheet" href="foodrun.css?v=admin-premium3">
 </head>
 <body class="admin-body">
 
@@ -514,7 +514,7 @@ const CVS_DENOMS=[2,3,4,5,6,7,8,9,10,12,15];
 function renderCvsDenomInputs(prices){
   $("#cvsdenomgrid").innerHTML=CVS_DENOMS.map(d=>`
     <label>
-      <span>$${d} off coupon</span>
+      <span class="cvs-denom-lbl">$${d} off coupon</span>
       <input type="number" min="0" step="0.01" data-cvs-denom="${d}" placeholder="auto" value="${prices&&prices[d]!=null?prices[d]:""}">
     </label>`).join("");
 }
