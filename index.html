@@ -331,7 +331,7 @@ function cvsOrderDetailHtml(order,coupons){
       <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.woolix_cvs_order_id||o.job_id||"")}</code></span></div>
     </div>
     <p class="payhint" style="margin:12px 0 8px;font-size:12px">Use ExtraCare # or phone at CVS · open barcode image at checkout. Saved under <strong>Track order</strong>.</p>
-    ${coupons.length?cvsCouponsBlock(coupons,o.cvs_label):`<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>`}`;
+    ${coupons.length?cvsCouponsBlock(coupons,o.cvs_label):'<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>'}`;
 }
 function openCustomerOrderDetail(jobId){
   sheet(`<h3>Order details</h3><p class="sub">Job <code>${esc(jobId)}</code></p><div id="orddet">Loading…</div>`,
@@ -1163,7 +1163,7 @@ function showCvsDeliveryResult(d){
         showCvsDeliveryResult({...d,coupons:list,total:d.total});
       }).catch(er=>{res.innerHTML=`<p class="payhint warn">${esc(er.message)}</p>
         <button type="button" class="btn ghost" id="cvsreload" style="margin-top:8px">Check again</button>`;
-        $("#cvsreload")?.onclick=()=>showCvsDeliveryResult(d);});
+        const btnR=$("#cvsreload");if(btnR)btnR.onclick=()=>showCvsDeliveryResult(d);});
     });
     return;
   }
