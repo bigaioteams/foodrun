@@ -16,6 +16,7 @@ import {
   mergeCvsConfig,
   normalizeCvsPurchasePatch,
   roundPrice,
+  sortCvsOffersForDisplay,
 } from "./lib/cvs-pricing.mjs";
 import {
   cryptoRefundSnapshot,
@@ -946,7 +947,7 @@ app.get("/api/cvs/offers", async (_req, res) => {
       sold_out: avail === 0,
     };
   });
-  res.json({ ok: true, offers });
+  res.json({ ok: true, offers: sortCvsOffersForDisplay(offers) });
 });
 
 app.post("/api/cvs/purchase", async (req, res) => {

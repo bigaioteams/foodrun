@@ -447,11 +447,14 @@ const LAST_EMAIL_KEY="fr_last_email";
 function openAuth(mode){
   const login=mode!=="register";
   let lastEmail="";try{lastEmail=localStorage.getItem(LAST_EMAIL_KEY)||"";}catch{}
+  const sub=login
+    ?"Sign in for balance pay and order history. Stay signed in 30 days on this device."
+    :"Fake or disposable emails are fine — we never verify your inbox. Any address works; we only tie orders to this account.";
   sheet(`<h3>${login?"Sign in":"Create account"}</h3>
-    <p class="sub">Use an email you can access — we match your orders to it. Stay signed in 30 days on this device. Balance pay requires an account.</p>
+    <p class="sub">${sub}</p>
     <form id="authform" method="post" action="/api/auth/${login?"login":"register"}" autocomplete="on">
     ${login?"":`<div class="field"><label>Name</label><input id="authname" name="name" autocomplete="name" placeholder="First name"></div>`}
-    <div class="field"><label>Email</label><input id="authemail" name="username" type="email" autocomplete="username" placeholder="you@example.com" value="${esc(lastEmail)}"></div>
+    <div class="field"><label>Email</label><input id="authemail" name="username" type="email" autocomplete="username" placeholder="${login?"you@example.com":"anything@whatever.com"}" value="${esc(lastEmail)}"></div>
     <div class="field"><label>Password</label><input id="authpass" name="password" type="password" autocomplete=${login?"current-password":"new-password"} placeholder="6+ characters"></div>
     <button class="btn" type="submit" id="authgo" style="width:100%;margin-top:8px">${login?"Sign in":"Register"}</button>
     </form>
@@ -1010,7 +1013,12 @@ function bindCvsCopyButtons(root){
 function renderCvsOffers(data){
   const box=$("#cvsbox");
   if(!box)return;
-  const offers=Array.isArray(data?.offers)?data.offers:[];
+  let offers=Array.isArray(data?.offers)?data.offers:[];
+  offers=[...offers].sort((a,b)=>{
+    const sa=!!a.sold_out||a.available===0,sb=!!b.sold_out||b.available===0;
+    if(sa!==sb)return sa?1:-1;
+    return (Number(a.offer)||0)-(Number(b.offer)||0);
+  });
   if(!offers.length){box.innerHTML=`<p class="empty">No CVS coupons in stock right now. Try again later.</p>`;return;}
   const balNote=S.user
     ?`<p class="payhint" style="margin:0 0 10px;font-size:12px">Pay from balance · ${money(S.user.balance)} available</p>`
