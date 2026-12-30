@@ -398,6 +398,24 @@ function findLoggedOrder(jobId) {
   return readOrders().find((o) => String(o.job_id) === jid) || null;
 }
 
+function isCvsLoggedOrder(order) {
+  if (!order) return false;
+  return order.brand === "cvs" || String(order.brand_name || "").toLowerCase() === "cvs";
+}
+
+function cvsOrderStatusPayload(jobId, order) {
+  const coupons = Array.isArray(order?.cvs_coupons) ? order.cvs_coupons : [];
+  return {
+    ok: true,
+    job_id: jobId,
+    status: order?.status || "confirmed",
+    receipt_ready: false,
+    cvs: true,
+    cvs_coupons: coupons,
+    order,
+  };
+}
+
 function orderOwnedByUser(order, user) {
   if (!order || !user) return false;
   if (order.user_id && order.user_id === user.id) return true;
@@ -840,6 +858,10 @@ app.post("/api/orders/track", async (req, res) => {
     });
     return;
   }
+  if (isCvsLoggedOrder(logged)) {
+    res.json(cvsOrderStatusPayload(jobId, logged));
+    return;
+  }
   const woolix = await fetchWoolixOrder(jobId);
   if (!woolix.ok) {
     res.status(woolix.status === 404 ? 404 : 502).json({ error: woolix.error || "Could not load order status" });
@@ -866,6 +888,12 @@ app.get("/api/orders/:jobId/status", async (req, res) => {
   const access = canAccessOrderJob(req, res, jobId);
   if (!access.ok) return;
 
+  const logged = access.order || findLoggedOrder(jobId);
+  if (isCvsLoggedOrder(logged)) {
+    res.json(cvsOrderStatusPayload(jobId, logged));
+    return;
+  }
+
   const woolix = await fetchWoolixOrder(jobId);
   if (!woolix.ok) {
     res.status(woolix.status === 404 ? 404 : 502).json({
@@ -874,7 +902,7 @@ app.get("/api/orders/:jobId/status", async (req, res) => {
     });
     return;
   }
-  const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || access.order || findLoggedOrder(jobId);
+  const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || logged;
   const status = normalizeWoolixStatus(woolix.data);
   res.json({
     ok: true,
@@ -1015,6 +1043,7 @@ app.post("/api/cvs/purchase", async (req, res) => {
       customer_total: moneyUsd(total),
       user_id: user.id,
       user_email: user.email,
+      cvs_coupons: coupons,
     });
     syncUsersToStoreConfig();
     const fresh = publicUser(findUserById(DATA_DIR, user.id));

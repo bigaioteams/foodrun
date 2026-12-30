@@ -322,12 +322,30 @@ function bindOrderDetailActions(jobId,payload){
     else startTrack(jobId);
   });
 }
+function cvsOrderDetailHtml(order,coupons){
+  const o=order||{};
+  return `<p class="payhint good" style="margin:0 0 10px">CVS ExtraCare coupons (digital codes — not files)</p>
+    <div class="receipt">
+      <div class="r"><span class="k">Total</span><span class="v">${esc(o.customer_total||"")}</span></div>
+      <div class="r"><span class="k">What you bought</span><span class="v">${esc(o.items_summary||"CVS coupons")}</span></div>
+      <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.job_id||"")}</code></span></div>
+    </div>
+    <p class="payhint" style="margin:12px 0 8px;font-size:12px">Tap a code to copy. You can reopen this anytime from <strong>Track order</strong> while signed in.</p>
+    ${coupons.length?cvsCouponsHtml(coupons):`<p class="payhint warn">No codes stored for this order — contact support with the order ID above.</p>`}`;
+}
 function openCustomerOrderDetail(jobId){
   sheet(`<h3>Order details</h3><p class="sub">Job <code>${esc(jobId)}</code></p><div id="orddet">Loading…</div>`,
   ()=>{});
   fetchOrderStatus(jobId)
     .then(d=>{
-      $("#orddet").innerHTML=orderDetailPanelHtml(d);
+      const ord=$("#orddet");
+      if(!ord)return;
+      if(d.cvs||d.order?.brand==="cvs"){
+        ord.innerHTML=cvsOrderDetailHtml(d.order||{},d.cvs_coupons||[]);
+        bindCvsCopyButtons(ord);
+        return;
+      }
+      ord.innerHTML=orderDetailPanelHtml(d);
       if(d.receipt_ready)loadReceiptImage(jobId);
       bindOrderDetailActions(jobId,d);
     })
@@ -1066,7 +1084,7 @@ function renderCvsOffers(data){
   });
 }
 function openCvsCoupons(){
-  sheet(`<h3>CVS coupons</h3><p class="sub" style="margin-bottom:12px;font-size:14px">Digital ExtraCare coupons — instant delivery</p><div id="cvsbox">Loading offers…</div>`,
+  sheet(`<h3>CVS coupons</h3><p class="sub" style="margin-bottom:12px;font-size:14px">Digital codes after checkout — copy them here, then find them again under <strong>Track order</strong> (signed in).</p><div id="cvsbox">Loading offers…</div>`,
   ()=>{$("#sheet")?.classList.add("sheet-cvs");});
   fetch("/api/cvs/offers",{credentials:"same-origin"})
     .then(r=>r.json().then(d=>({ok:r.ok,d})))
@@ -1088,9 +1106,10 @@ function purchaseCvsOffer(offerValue,qty){
       if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
       res.innerHTML=`
         <p class="payhint good" style="margin:0 0 10px">Delivered · charged ${money(d.total)}</p>
-        ${coupons.length?`<p class="payhint" style="margin:0 0 8px;font-size:12px">Tap a code to copy</p>`:""}
+        ${coupons.length?`<p class="payhint" style="margin:0 0 8px;font-size:12px">Tap a code to copy · saved to <strong>Track order</strong></p>`:""}
         ${cvsCouponsHtml(coupons)}
-        ${!coupons.length?`<p class="payhint warn">Order placed — codes not in response. Contact support with your receipt.</p>`:""}`;
+        ${!coupons.length?`<p class="payhint warn">Order placed — codes not in response. Open <strong>Track order</strong> or contact support.</p>`:""}`;
+      bindCvsCopyButtons(res);
       bindCvsCopyButtons(res);
       toast("Coupons ready");
       fetch("/api/cvs/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderCvsOffers(dd)).catch(()=>{});
