@@ -660,6 +660,8 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 }
 .admin-stat b { display: block; font-size: 1.75rem; margin-top: 8px; letter-spacing: -0.04em; font-weight: 800; }
 .admin-stat span { font-size: 10px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+.admin-stat.money::before { opacity: 1; background: linear-gradient(90deg, rgba(61, 214, 140, 0.85), rgba(255, 122, 69, 0.75)); }
+.admin-stat.money b { color: var(--text); }
 .admin-table-wrap {
   border: 1px solid var(--line); border-radius: 14px; overflow: auto; background: rgba(0, 0, 0, 0.15);
 }

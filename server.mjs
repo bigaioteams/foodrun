@@ -72,6 +72,12 @@ import {
   clearUsersCache,
 } from "./lib/users.mjs";
 import { summarizeWoolixFromOrders } from "./lib/woolix-summary.mjs";
+import { summarizeBusinessFromOrders } from "./lib/business-summary.mjs";
+import {
+  foodOrderStatusForCustomer,
+  foodOrderErrorForCustomer,
+  publicLoggedOrder,
+} from "./lib/customer-order-api.mjs";
 import { mergeOrderPatch, refundBalanceForFailedJobInList } from "./lib/order-balance.mjs";
 import {
   detectRenderDiskMount,
@@ -496,7 +502,7 @@ async function waitForCvsCouponsFromWoolix(orderId, opts = {}) {
   return { coupons: [], woolixOrder: lastOrder };
 }
 
-function cvsOrderStatusPayload(jobId, order) {
+function cvsOrderStatusPayload(jobId, order, { admin = false } = {}) {
   const coupons = Array.isArray(order?.cvs_coupons) ? order.cvs_coupons : [];
   return {
     ok: true,
@@ -505,8 +511,30 @@ function cvsOrderStatusPayload(jobId, order) {
     receipt_ready: false,
     cvs: true,
     cvs_coupons: coupons,
-    order,
+    order: admin ? order : publicLoggedOrder(order),
   };
+}
+
+function respondFoodOrderStatus(res, req, { jobId, woolix, order, status }) {
+  if (adminOk(req)) {
+    res.json({
+      ok: true,
+      job_id: jobId,
+      status,
+      receipt_ready: status === "confirmed",
+      woolix: woolix.data,
+      order,
+    });
+    return;
+  }
+  res.json(
+    foodOrderStatusForCustomer({
+      jobId,
+      status,
+      order,
+      woolixBody: woolix.data,
+    }),
+  );
 }
 
 function orderOwnedByUser(order, user) {
@@ -913,10 +941,10 @@ app.post("/api/payments/nowpayments/ipn", async (req, res) => {
 });
 
 function brandsForStorefront(extraBrands = []) {
-  return getMergedBrands(extraBrands).map((b) => ({
-    ...b,
-    woolixOffline: isWoolixOfflineSlug(b.slug),
-  }));
+  return getMergedBrands(extraBrands).map((b) => {
+    const ordering_paused = isWoolixOfflineSlug(b.slug);
+    return { ...b, ordering_paused };
+  });
 }
 
 app.get("/api/brands", (_req, res) => {
@@ -959,24 +987,19 @@ app.post("/api/orders/track", async (req, res) => {
   }
   if (isCvsLoggedOrder(logged)) {
     const order = await enrichCvsLoggedOrder(logged);
-    res.json(cvsOrderStatusPayload(jobId, order));
+    res.json(cvsOrderStatusPayload(jobId, order, { admin: false }));
     return;
   }
   const woolix = await fetchWoolixOrder(jobId);
   if (!woolix.ok) {
-    res.status(woolix.status === 404 ? 404 : 502).json({ error: woolix.error || "Could not load order status" });
+    const code = woolix.status === 404 ? 404 : 502;
+    const body = foodOrderErrorForCustomer(woolix.error || "Could not load order status");
+    res.status(code).json({ error: body.error });
     return;
   }
   const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || logged;
   const status = normalizeWoolixStatus(woolix.data);
-  res.json({
-    ok: true,
-    job_id: jobId,
-    status,
-    receipt_ready: status === "confirmed",
-    woolix: woolix.data,
-    order,
-  });
+  res.json(foodOrderStatusForCustomer({ jobId, status, order, woolixBody: woolix.data }));
 });
 
 app.get("/api/orders/:jobId/status", async (req, res) => {
@@ -991,28 +1014,27 @@ app.get("/api/orders/:jobId/status", async (req, res) => {
   const logged = access.order || findLoggedOrder(jobId);
   if (isCvsLoggedOrder(logged)) {
     const order = await enrichCvsLoggedOrder(logged);
-    res.json(cvsOrderStatusPayload(jobId, order));
+    res.json(cvsOrderStatusPayload(jobId, order, { admin: access.admin }));
     return;
   }
 
   const woolix = await fetchWoolixOrder(jobId);
   if (!woolix.ok) {
-    res.status(woolix.status === 404 ? 404 : 502).json({
-      error: woolix.error || "Could not load order from Woolix",
-      woolix: woolix.data || null,
-    });
+    const code = woolix.status === 404 ? 404 : 502;
+    if (access.admin) {
+      res.status(code).json({
+        error: woolix.error || "Could not load order from supplier",
+        woolix: woolix.data || null,
+      });
+    } else {
+      const body = foodOrderErrorForCustomer(woolix.error || "Could not load order status");
+      res.status(code).json({ error: body.error });
+    }
     return;
   }
   const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || logged;
   const status = normalizeWoolixStatus(woolix.data);
-  res.json({
-    ok: true,
-    job_id: jobId,
-    status,
-    receipt_ready: status === "confirmed",
-    woolix: woolix.data,
-    order,
-  });
+  respondFoodOrderStatus(res, req, { jobId, woolix, order, status });
 });
 
 app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
@@ -1026,14 +1048,16 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
 
   const woolix = await fetchWoolixOrder(jobId);
   if (!woolix.ok) {
-    res.status(502).json({ error: woolix.error || "Could not verify order" });
+    const body = foodOrderErrorForCustomer(woolix.error || "Could not verify order");
+    res.status(502).json({ error: body.error });
     return;
   }
   const woolixSt = normalizeWoolixStatus(woolix.data);
   if (woolixSt === "failed") {
-    res.status(404).json({
-      error: String(woolix.data.error || woolix.data.message || "Order failed — no confirmation image."),
-    });
+    const body = foodOrderErrorForCustomer(
+      woolix.data.error || woolix.data.message || "Order failed — no confirmation image.",
+    );
+    res.status(404).json({ error: body.error });
     return;
   }
   if (woolixSt !== "confirmed") {
@@ -1046,7 +1070,7 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
       headers: { Authorization: `Bearer ${API_KEY}` },
     });
     if (!img.ok) {
-      res.status(502).json({ error: "Woolix receipt image not available" });
+      res.status(502).json({ error: "Confirmation image not available yet" });
       return;
     }
     const buf = Buffer.from(await img.arrayBuffer());
@@ -1615,6 +1639,7 @@ app.get("/api/admin/stats", (req, res) => {
     today_confirmed: todayList.filter((o) => o.status === "confirmed").length,
     failed: list.filter((o) => o.status === "failed").length,
     user_count: users.length,
+    business: summarizeBusinessFromOrders(list),
     woolix: woolixSummary(),
   });
 });

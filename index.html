@@ -222,7 +222,7 @@ function normalizeBrand(b){
     fulfill:fulfill.length?fulfill:["pickup"],
     min:b.min?+b.min:null,max:b.max?+b.max:200,
     flat4:!!b.flat4,card:!!b.card,curbside:fulfill.includes("curbside"),note:b.note||"",
-    woolixOffline:!!b.woolixOffline};
+    orderingPaused:!!(b.ordering_paused??b.orderingPaused??b.woolixOffline)};
 }
 function rebuildBrands(){
   const map=new Map(BRANDS.map(b=>[b.slug,b]));
@@ -301,9 +301,9 @@ function orderDetailRows(live,order){
   ].filter(([,v])=>v!=null&&v!=="");
 }
 function orderDetailPanelHtml(payload){
-  const live=payload.woolix||payload;
   const order=payload.order||{};
-  const st=String(payload.status||live?.status||order.status||"").toLowerCase();
+  const live={status:payload.status,receipt:payload.receipt||{},job_id:payload.job_id,error:payload.error};
+  const st=String(payload.status||order.status||"").toLowerCase();
   const rows=orderDetailRows(live,order);
   rows.forEach((row,i)=>{if(row[0]==="Status")rows[i]=["Status",orderStatusLabel(st)];});
   const queuedNote=st==="queued"?`<p class="payhint" style="margin:0 0 12px">Preparing — with the restaurant. Confirmation image appears when status is <strong>confirmed</strong>.</p>`:"";
@@ -339,7 +339,7 @@ function bindOrderDetailActions(jobId,payload){
       }).catch(()=>toast("Could not download",1));
   });
   $("#ordtracklive")?.addEventListener("click",()=>{
-    const st=String(payload.status||payload.woolix?.status||payload.order?.status||"").toLowerCase();
+    const st=String(payload.status||payload.order?.status||"").toLowerCase();
     closeSheet();
     S.job=jobId;
     if(st==="confirmed")fetchJobLive().then(d=>renderReceipt(d)).catch(()=>startTrack(jobId));
@@ -353,7 +353,7 @@ function cvsOrderDetailHtml(order,coupons){
     <div class="receipt">
       <div class="r"><span class="k">Total</span><span class="v">${esc(o.customer_total||"")}</span></div>
       <div class="r"><span class="k">What you bought</span><span class="v">${esc(o.items_summary||o.cvs_label||"CVS coupons")}</span></div>
-      <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.woolix_cvs_order_id||o.job_id||"")}</code></span></div>
+      <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.job_id||"")}</code></span></div>
     </div>
     <p class="payhint" style="margin:12px 0 8px;font-size:12px">Use ExtraCare # or phone at CVS · open barcode image at checkout. Saved under <strong>Track order</strong>.</p>
     ${coupons.length?cvsCouponsBlock(coupons,o.cvs_label):'<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>'}`;
@@ -390,16 +390,17 @@ function fetchOrderStatus(jobId){
 }
 function fetchJobLive(){
   return fetchOrderStatus(S.job).then(d=>({
-    ...(d.woolix||{}),
-    status:String(d.status||d.woolix?.status||"").toLowerCase(),
+    status:String(d.status||"").toLowerCase(),
     job_id:d.job_id||S.job,
+    receipt:d.receipt||{},
+    error:d.error||"",
   }));
 }
 function refreshLiveOrderStatuses(rows,renderRows){
   const stale=rows.filter(o=>o.job_id&&o.status!=="confirmed"&&o.status!=="failed");
   if(!stale.length)return;
   Promise.all(stale.slice(0,12).map(o=>fetchOrderStatus(o.job_id).then(d=>{
-    o.status=String(d.status||d.woolix?.status||o.status||"").toLowerCase();
+    o.status=String(d.status||o.status||"").toLowerCase();
     if(o._local)rememberGuestOrder(o.job_id,{status:o.status,brandName:o.brand_name,storeName:o.store_name,customer_total:o.customer_total});
     return o;
   }).catch(()=>o))).then(()=>renderRows(rows));
@@ -1415,8 +1416,8 @@ $("#mobreview").onclick=()=>$("#reviewbtn").click();
 /* ============ step 2: brands (only available at this ZIP) ============ */
 function renderBrands(){
   $("#brandzip").textContent="ZIP "+S.zip;$("#brandzip2").textContent=S.zip;
-  const avail=BRANDS.filter(b=>(S.avail||{})[b.slug]&&!b.woolixOffline);
-  const paused=BRANDS.filter(b=>(S.avail||{})[b.slug]&&b.woolixOffline);
+  const avail=BRANDS.filter(b=>(S.avail||{})[b.slug]&&!b.orderingPaused);
+  const paused=BRANDS.filter(b=>(S.avail||{})[b.slug]&&b.orderingPaused);
   if(!avail.length){
     $("#brandhint").textContent=paused.length
       ?`${paused.length} chain(s) near this ZIP are temporarily unavailable (e.g. Applebee’s). Try another restaurant.`
@@ -1447,7 +1448,7 @@ function renderBrands(){
 /* ============ step 3: stores ============ */
 function loadStores(slug){
   S.brand=brandBySlug[slug];
-  if(S.brand?.woolixOffline){toast("This chain is temporarily unavailable for orders right now.",1);setStep(2);return}
+  if(S.brand?.orderingPaused){toast("This chain is temporarily unavailable for orders right now.",1);setStep(2);return}
   S.stores=[];S.cart=[];S.mode=S.brand.fulfill[0];
   $("#storebrand").textContent=S.brand.name;
   $("#storehead").textContent=S.brand.name+" near "+S.zip;
@@ -1734,7 +1735,7 @@ function renderCart(){
 /* ============ review + checkout ============ */
 $("#reviewbtn").onclick=()=>{
   const b=brandCartInfo();
-  if(b?.woolixOffline){toast("This chain can't be ordered right now.",1);return}
+  if(b?.orderingPaused){toast("This chain can't be ordered right now.",1);return}
   const items=S.cart.map(l=>{
     const it={product_id:l.product_id,name:l.name,quantity:l.qty};
     if(l.choice_ids&&l.choice_ids.length)it.choice_ids=l.choice_ids;
@@ -2164,7 +2165,7 @@ function renderFailed(d){
     <p class="sub">${esc(err)}</p>
     ${refundNote}
     ${cryptoCard}
-    ${S.brand?.woolixOffline?"<p class=\"payhint warn\">This restaurant chain is temporarily unavailable — ordering is not possible yet.</p>":""}
+    ${S.brand?.orderingPaused?"<p class=\"payhint warn\">This restaurant chain is temporarily unavailable — ordering is not possible yet.</p>":""}
     <div class="btnrow"><button class="btn" id="failretry">Try again</button>
     <button type="button" class="btn ghost" id="failnew">New order</button></div>`;
   $("#failretry")?.addEventListener("click",()=>location.reload());

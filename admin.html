@@ -257,13 +257,16 @@ async function loadStats(){
   const s=await api("/api/admin/stats");
   const uc=$("#usercountline");if(uc)uc.textContent="Customer accounts: "+(s.user_count??0);
   const w=s.woolix||{};
+  const b=s.business||{};
   $("#stats").innerHTML=`
+    <div class="admin-stat money"><span>Total received</span><b>${moneyNum(b.total_received_usd)}</b></div>
+    <div class="admin-stat money"><span>Total spent</span><b>${moneyNum(b.total_spent_usd)}</b></div>
+    <div class="admin-stat money"><span>Margin</span><b>${moneyNum(b.margin_usd)}</b></div>
     <div class="admin-stat"><span>Total orders</span><b>${s.total_orders}</b></div>
     <div class="admin-stat"><span>Confirmed</span><b>${s.total_confirmed}</b></div>
     <div class="admin-stat"><span>Today</span><b>${s.today_orders}</b></div>
     <div class="admin-stat"><span>Failed</span><b>${s.failed}</b></div>
-    <div class="admin-stat"><span>Woolix credits left</span><b>${w.credits_remaining!=null?esc(w.credits_remaining):"—"}</b></div>
-    <div class="admin-stat"><span>Your Woolix spend</span><b>${moneyNum(w.total_woolix_usd)}</b></div>`;
+    <div class="admin-stat"><span>API credits left</span><b>${w.credits_remaining!=null?esc(w.credits_remaining):"—"}</b></div>`;
   renderWoolixStrip(w);
   const {orders}=await api("/api/admin/orders?limit=8");
   if(!orders.length)$("#recent").innerHTML="<p style='color:var(--dim)'>No orders yet.</p>";
