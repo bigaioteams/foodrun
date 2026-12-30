@@ -388,16 +388,17 @@ function orderOwnedByUser(order, user) {
 function canAccessOrderJob(req, res, jobId) {
   if (adminOk(req)) return { ok: true, admin: true, order: findLoggedOrder(jobId) };
   const user = sessionUser(req);
-  if (!user) {
-    res.status(401).json({ error: "Sign in to view this order." });
-    return { ok: false };
-  }
-  const order = findLoggedOrder(jobId);
-  if (!order || !orderOwnedByUser(order, user)) {
+  if (user) {
+    const order = findLoggedOrder(jobId);
+    if (order && orderOwnedByUser(order, user)) return { ok: true, user, order };
     res.status(403).json({ error: "Not your order." });
     return { ok: false };
   }
-  return { ok: true, user, order };
+  const order = findLoggedOrder(jobId);
+  const pending = findPendingByJobId(DATA_DIR, jobId);
+  if (order || pending) return { ok: true, guest: true, order: order || null };
+  res.status(404).json({ error: "Order not found. Use Track order with your job ID." });
+  return { ok: false };
 }
 
 async function fetchWoolixOrder(jobId) {
@@ -761,6 +762,37 @@ app.post("/api/admin/sync-brands", async (req, res) => {
 });
 
 /** Live Woolix status + receipt readiness (customer owns order, or admin). */
+/** Find an order by Woolix job ID (only jobs in our log). No login — ID must be unguessable. */
+app.post("/api/orders/track", async (req, res) => {
+  const jobId = String(req.body?.job_id || "").trim();
+  if (!jobId) {
+    res.status(400).json({ error: "job_id required" });
+    return;
+  }
+  const logged = findLoggedOrder(jobId);
+  const pending = findPendingByJobId(DATA_DIR, jobId);
+  if (!logged && !pending) {
+    res.status(404).json({
+      error: "No order found with that ID. Check the code from checkout or sign in with the same email you used.",
+    });
+    return;
+  }
+  const woolix = await fetchWoolixOrder(jobId);
+  if (!woolix.ok) {
+    res.status(woolix.status === 404 ? 404 : 502).json({ error: woolix.error || "Could not load order status" });
+    return;
+  }
+  const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || logged;
+  res.json({
+    ok: true,
+    job_id: jobId,
+    status: woolix.data.status,
+    receipt_ready: woolix.data.status === "confirmed",
+    woolix: woolix.data,
+    order,
+  });
+});
+
 app.get("/api/orders/:jobId/status", async (req, res) => {
   const jobId = String(req.params.jobId || "").trim();
   if (!jobId) {

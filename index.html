@@ -24,7 +24,7 @@
     </nav>
     <div class="hactions">
       <span class="userbal hidden" id="userbal" title="Account balance"></span>
-      <button class="btn ghost hidden" type="button" id="ordersbtn" style="font-size:13px;padding:8px 14px">Orders</button>
+      <button class="btn ghost" type="button" id="ordersbtn" style="font-size:13px;padding:8px 14px">Track order</button>
       <button class="btn ghost authbtn" type="button" id="authbtn" style="font-size:13px;padding:8px 14px">Sign in</button>
       <button class="cartpill" id="cartpill" type="button" title="View cart"><span class="cnt" id="cartcnt">0</span><span id="cartpillamt">$0.00</span></button>
       <button class="keybtn hidden" id="keybtn" type="button">API key</button>
@@ -313,35 +313,51 @@ function bindOrderDetailActions(jobId,payload){
 function openCustomerOrderDetail(jobId){
   sheet(`<h3>Order details</h3><p class="sub">Job <code>${esc(jobId)}</code></p><div id="orddet">Loading…</div>`,
   ()=>{});
-  fetch("/api/orders/"+encodeURIComponent(jobId)+"/status",{credentials:"same-origin"})
-    .then(r=>r.json().then(d=>({ok:r.ok,d})))
-    .then(({ok,d})=>{
-      if(!ok)throw new Error(d.error||"Could not load order");
+  fetchOrderStatus(jobId)
+    .then(d=>{
       $("#orddet").innerHTML=orderDetailPanelHtml(d);
       if(d.receipt_ready)loadReceiptImage(jobId);
       bindOrderDetailActions(jobId,d);
     })
     .catch(e=>{if($("#orddet"))$("#orddet").innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
 }
-function fetchJobLive(){
+function fetchOrderStatus(jobId){
+  const jid=encodeURIComponent(jobId||S.job);
   if(S.user){
-    return fetch("/api/orders/"+encodeURIComponent(S.job)+"/status",{credentials:"same-origin"})
-      .then(r=>r.json().then(d=>{if(!r.ok)throw new Error(d.error||"Could not load order");return d.woolix;}));
+    return fetch("/api/orders/"+jid+"/status",{credentials:"same-origin"})
+      .then(r=>r.json().then(d=>{if(!r.ok)throw new Error(d.error||"Could not load order");return d;}));
   }
-  return api("/food/api/v1/orders/"+encodeURIComponent(S.job));
+  return fetch("/api/orders/track",{
+    method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({job_id:jobId||S.job}),
+  }).then(r=>r.json().then(d=>{if(!r.ok)throw new Error(d.error||"Could not load order");return d;}));
+}
+function fetchJobLive(){
+  return fetchOrderStatus(S.job).then(d=>d.woolix);
 }
 function openOrderHistory(){
-  if(!S.user){openAuth("login");return;}
-  sheet(`<h3>Your orders</h3><p class="sub">Recent orders on this account.</p><div id="orderhist">Loading…</div>`,
+  const findForm=`<div class="field" style="margin-top:12px"><label>Find by order ID</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="findjobin" placeholder="Paste job ID from checkout" style="flex:1;min-width:12rem">
+      <button type="button" class="btn" id="findjobgo">Look up</button>
+    </div>
+    <p class="payhint" style="font-size:12px;margin:8px 0 0">Shown on the order screen as <code>Job …</code>. Saved on this device when you place an order.</p></div>`;
+  const loginHint=S.user?"":`<p class="payhint" style="margin:0 0 10px"><button type="button" class="btn ghost" id="ordlogin" style="padding:6px 12px">Sign in</button> with the same email to sync orders across devices.</p>`;
+  sheet(`<h3>${S.user?"Your orders":"Track your order"}</h3>${loginHint}${findForm}<div id="orderhist">Loading…</div>`,
   ()=>{
-    fetch("/api/orders/mine",{credentials:"same-origin"})
-      .then(r=>r.json().then(d=>({ok:r.ok,d})))
-      .then(({ok,d})=>{
+    $("#ordlogin")?.addEventListener("click",()=>{closeSheet();openAuth("login");});
+    $("#findjobgo")?.addEventListener("click",()=>{
+      const id=$("#findjobin")?.value.trim();
+      if(!id){toast("Paste your job ID",1);return;}
+      closeSheet();
+      S.job=id;
+      saveActiveOrder("polling");
+      openCustomerOrderDetail(id);
+    });
+    const renderRows=rows=>{
         const box=$("#orderhist");
         if(!box)return;
-        if(!ok)throw new Error(d.error||"Could not load orders");
-        const rows=(d.orders||[]).filter(o=>o.status!=="awaiting_crypto"||o.crypto_checkout_id);
-        if(!rows.length){box.innerHTML='<p class="empty">No orders yet. Place one from the menu — it will show up here.</p>';return;}
+        if(!rows.length){box.innerHTML='<p class="empty">No saved orders on this device yet. After checkout, open Track order again or use the job ID above.</p>';return;}
         box.innerHTML=rows.map(o=>{
           const st=o.status;
           const cls=st==="confirmed"?"ok":st==="failed"?"bad":"wait";
@@ -361,20 +377,35 @@ function openOrderHistory(){
             openCustomerOrderDetail(jid);
           };
         });
-      })
-      .catch(e=>{const box=$("#orderhist");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
+    };
+    const guest=loadGuestOrders().map(g=>({
+      job_id:g.jobId,logged_at:new Date(g.savedAt).toISOString(),status:g.status||"queued",
+      brand_name:g.brandName,store_name:g.storeName,customer_total:g.customer_total,_local:true,
+    }));
+    if(S.user){
+      fetch("/api/orders/mine",{credentials:"same-origin"})
+        .then(r=>r.json().then(d=>({ok:r.ok,d})))
+        .then(({ok,d})=>{
+          if(!ok)throw new Error(d.error||"Could not load orders");
+          const byJob=new Map();
+          [...(d.orders||[]),...guest].forEach(o=>{
+            if(o.job_id)byJob.set(String(o.job_id),o);
+          });
+          renderRows([...byJob.values()]);
+        })
+        .catch(e=>{if(guest.length)renderRows(guest);else{const box=$("#orderhist");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;}});
+    }else renderRows(guest);
   });
 }
 function syncAuthUI(){
   const btn=$("#authbtn"),bal=$("#userbal"),ob=$("#ordersbtn");
+  if(ob)ob.textContent=S.user?"Orders":"Track order";
   if(S.user){
     if(btn){btn.textContent="Sign out";btn.dataset.mode="out";}
     if(bal){bal.textContent=money(S.user.balance);bal.classList.remove("hidden");bal.title=S.user.email+" · balance";}
-    if(ob)ob.classList.remove("hidden");
   }else{
     if(btn){btn.textContent="Sign in";btn.dataset.mode="in";}
     if(bal)bal.classList.add("hidden");
-    if(ob)ob.classList.add("hidden");
     if(S.payMethod==="balance")S.payMethod=balancePayEnabled()?"crypto":"crypto";
   }
 }
@@ -390,7 +421,7 @@ function openAuth(mode){
   const login=mode!=="register";
   let lastEmail="";try{lastEmail=localStorage.getItem(LAST_EMAIL_KEY)||"";}catch{}
   sheet(`<h3>${login?"Sign in":"Create account"}</h3>
-    <p class="sub">Pay with account balance after an admin adds funds. You stay signed in for 30 days on this device.</p>
+    <p class="sub">Use an email you can access — we match your orders to it. Stay signed in 30 days on this device. Balance pay requires an account.</p>
     <form id="authform" method="post" action="/api/auth/${login?"login":"register"}" autocomplete="on">
     ${login?"":`<div class="field"><label>Name</label><input id="authname" name="name" autocomplete="name" placeholder="First name"></div>`}
     <div class="field"><label>Email</label><input id="authemail" name="username" type="email" autocomplete="username" placeholder="you@example.com" value="${esc(lastEmail)}"></div>
@@ -484,7 +515,21 @@ function enrichMenuCategories(menu){
 function menuCacheKey(brandSlug,storeId){return "fr_menu_v2_"+brandSlug+"_"+storeId;}
 const SESSION_KEY="fr_session_v1";
 const ORDER_KEY="fr_active_order_v1";
-const ORDER_TTL_MS=7*24*60*60*1000;
+const GUEST_ORDERS_KEY="fr_guest_orders_v1";
+const ORDER_TTL_MS=30*24*60*60*1000;
+function loadGuestOrders(){
+  try{
+    const list=JSON.parse(localStorage.getItem(GUEST_ORDERS_KEY)||"[]");
+    return Array.isArray(list)?list:[];
+  }catch{return[];}
+}
+function rememberGuestOrder(jobId,extra){
+  if(!jobId)return;
+  const id=String(jobId);
+  const list=loadGuestOrders().filter(x=>String(x.jobId)!==id);
+  list.unshift({jobId:id,savedAt:Date.now(),...extra});
+  try{localStorage.setItem(GUEST_ORDERS_KEY,JSON.stringify(list.slice(0,30)));}catch(_){}
+}
 let restoringSession=false;
 function saveActiveOrder(phase="polling"){
   if(!S.job)return;
@@ -530,7 +575,7 @@ function saveSession(){
   if(restoringSession)return;
   try{
     const step=Number(document.body.dataset.step)||1;
-    sessionStorage.setItem(SESSION_KEY,JSON.stringify({
+    const blob=JSON.stringify({
       step,
       zip:S.zip||"",
       brandSlug:S.brand?.slug||"",
@@ -540,7 +585,9 @@ function saveSession(){
       avail:S.avail,
       job:step===5?S.job||"": "",
       lastPayment:step===5?S.lastPayment:null,
-    }));
+    });
+    localStorage.setItem(SESSION_KEY,blob);
+    try{sessionStorage.setItem(SESSION_KEY,blob);}catch(_){}
   }catch{}
 }
 function setStep(n,opts={}){
@@ -616,7 +663,7 @@ async function bootRestore(){
   await restoreSession();
 }
 async function restoreSession(){
-  let raw;try{raw=sessionStorage.getItem(SESSION_KEY);}catch{raw=null}
+  let raw;try{raw=localStorage.getItem(SESSION_KEY)||sessionStorage.getItem(SESSION_KEY);}catch{raw=null}
   let st=null;
   if(raw){try{st=JSON.parse(raw);}catch{}}
   const hash=location.hash.replace(/^#/,"");
@@ -1435,6 +1482,11 @@ function paymentSummaryHtml(lp,d){
 function startTrack(jobId){
   S.job=jobId;
   if(S.lastPayment&&!S.lastPayment.job_id)S.lastPayment.job_id=jobId;
+  rememberGuestOrder(jobId,{
+    brandName:S.brand?.name,storeName:S.store?.name,
+    customer_total:typeof customerCheckoutTotal==="function"?money(customerCheckoutTotal()):"",
+    status:"queued",
+  });
   logOrder(buildClientLogRow("queued"));
   saveActiveOrder("polling");
   setStep(5);
@@ -1504,6 +1556,7 @@ function renderReceipt(d){
   const lp=S.lastPayment||{};
   const fq=S.feeQuote||{};
   saveActiveOrder("confirmed");
+  rememberGuestOrder(S.job,{status:"confirmed",brandName:S.brand?.name,storeName:S.store?.name});
   logOrder({job_id:S.job,status:"confirmed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
     store_name:S.store?.name,mode:S.mode,customer_name:r.customer_name||"",
     order_ref:r.order_id||r.order_ref||"",total:r.total,subtotal:r.subtotal,
@@ -1607,6 +1660,7 @@ function renderFailed(d){
   const err=d.error||d.message||"failed";
   const lp=S.lastPayment||{};
   saveActiveOrder("failed");
+  rememberGuestOrder(S.job,{status:"failed",brandName:S.brand?.name,storeName:S.store?.name});
   logOrder({job_id:S.job,status:"failed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
     store_name:S.store?.name,mode:S.mode,error:err,payment_method:lp.method||"",
     customer_total:lp.total!=null?money(lp.total):money(customerCheckoutTotal()),
