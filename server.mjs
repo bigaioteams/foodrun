@@ -13,6 +13,7 @@ import {
   getMergedBrands,
   getSyncMeta,
 } from "./lib/brand-sync.mjs";
+import { adminBrandsPayload } from "./lib/admin-brands.mjs";
 import { configureWoolixOfflinePaths, isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
 import {
   assertFoodBrandOrderable,
@@ -1004,6 +1005,15 @@ app.post("/api/admin/sync-brands", async (req, res) => {
   } catch (e) {
     res.status(502).json({ error: e.message || "Sync failed" });
   }
+});
+
+app.get("/api/admin/brands", (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const c = readStoreConfig();
+  res.json(adminBrandsPayload(c.brands || []));
 });
 
 /** Live Woolix status + receipt readiness (customer owns order, or admin). */

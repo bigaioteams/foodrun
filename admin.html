@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=admin-premium4">
+<link rel="stylesheet" href="foodrun.css?v=admin-premium5">
 </head>
 <body class="admin-body">
 
@@ -99,9 +99,18 @@
       <p style="color:var(--dim);margin:0 0 12px;font-size:14px">Sync matches Woolix <a href="https://woolixdoc.com/#tag/Food-Pickup" target="_blank" rel="noopener">Food Pickup</a> only (<code>FoodBrand</code> slug list). Separate doc sections (Chick-fil-A, Insomnia, Burger King, etc.) are not imported.</p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
         <button type="button" class="btn" id="syncbr">Sync from Woolix</button>
+        <button type="button" class="btn ghost" id="brandref">Refresh list</button>
         <span id="syncmeta" style="font-size:13px;color:var(--dim)"></span>
       </div>
-      <div id="brandlist" style="overflow:auto"></div>
+      <div class="admin-toolbar" style="margin-bottom:12px">
+        <span class="lede" style="margin:0" id="brandsummary">—</span>
+        <div class="admin-seg" id="brandfilt" role="group" aria-label="Filter chains">
+          <button type="button" class="on" data-bf="">All</button>
+          <button type="button" data-bf="active">Active</button>
+          <button type="button" data-bf="paused">Paused</button>
+        </div>
+      </div>
+      <div id="brandlist" class="admin-table-wrap"></div>
     </div>
   </section>
 
@@ -224,21 +233,70 @@ $("#tabs").onclick=e=>{
   if(b.dataset.tab==="restaurants")loadBrandAdmin();
 };
 
+let adminBrandsCache=[];
+let brandListFilter="";
+
+function fulfillLabel(f){
+  const a=Array.isArray(f)?f:[];
+  if(!a.length)return "—";
+  return a.map(x=>x==="pickup"?"Pickup":x==="delivery"?"Delivery":x==="curbside"?"Curbside":x).join(", ");
+}
+
+function renderBrandAdminTable(){
+  const rows=adminBrandsCache.filter(b=>!brandListFilter||b.woolix_status===brandListFilter);
+  const el=$("#brandlist");
+  if(!el)return;
+  if(!rows.length){
+    el.innerHTML=`<p style="padding:20px;color:var(--dim);text-align:center">No chains match this filter.</p>`;
+    return;
+  }
+  el.innerHTML=`<table class="admin-table"><thead><tr>
+    <th>Chain</th><th>API slug</th><th>Woolix</th><th>Storefront</th><th>Fulfillment</th><th>Max cart</th><th>Catalog</th>
+  </tr></thead><tbody>${
+    rows.map(b=>{
+      const wBadge=b.woolix_status==="active"
+        ?`<span class="badge ok">${esc(b.woolix_label)}</span>`
+        :`<span class="badge wait">${esc(b.woolix_label)}</span>`;
+      const sBadge=b.storefront==="on"
+        ?`<span class="badge ok">${esc(b.storefront_label)}</span>`
+        :`<span class="badge fail">${esc(b.storefront_label)}</span>`;
+      return `<tr>
+        <td><strong>${esc(b.name)}</strong></td>
+        <td><code>${esc(b.slug)}</code></td>
+        <td>${wBadge}</td>
+        <td>${sBadge}</td>
+        <td>${esc(fulfillLabel(b.fulfill))}</td>
+        <td>${b.max!=null?"$"+esc(String(b.max)):"—"}</td>
+        <td>${b.auto_added?"<span class='badge wait'>auto</span>":"<span class='badge ok'>curated</span>"}</td>
+      </tr>`;
+    }).join("")
+  }</tbody></table>`;
+}
+
 async function loadBrandAdmin(){
   try{
-    const meta=await fetch("/api/brands/sync-meta").then(r=>r.json());
-    const ord=meta.orderableCount!=null?`${meta.orderableCount} orderable`:"";
-    const off=meta.offlineCount!=null?`${meta.offlineCount} paused by API`:"";
-    const tail=[ord,off].filter(Boolean).join(" · ");
-    $("#syncmeta").textContent=meta.syncedAt
-      ?`Last sync: ${new Date(meta.syncedAt).toLocaleString()} · ${meta.brandCount||"?"} chains${tail?` (${tail})`:""} · auto every 6h + on deploy`
+    const data=await api("/api/admin/brands");
+    const s=data.summary||{};
+    adminBrandsCache=data.brands||[];
+    const tail=[];
+    if(s.brands_synced_at)tail.push("catalog "+new Date(s.brands_synced_at).toLocaleString());
+    if(s.offline_synced_at)tail.push("offline "+new Date(s.offline_synced_at).toLocaleString());
+    $("#syncmeta").textContent=tail.length
+      ?`${tail.join(" · ")} · auto every 6h + on deploy`
       :"Not synced yet — click Sync (also runs on server boot)";
-    const brands=await fetch("/api/brands").then(r=>r.json());
-    $("#brandlist").innerHTML=`<table><thead><tr><th>Name</th><th>API slug</th><th>Max</th><th>Source</th></tr></thead><tbody>${
-      brands.map(b=>`<tr><td>${esc(b.name)}</td><td><code>${esc(b.slug)}</code></td><td>${b.max!=null?"$"+b.max:"—"}</td><td>${b.autoAdded?"<span class='badge fail'>auto</span>":"<span class='badge ok'>catalog</span>"}</td></tr>`).join("")
-    }</tbody></table>`;
+    $("#brandsummary").innerHTML=`<strong>${s.active??"—"} active</strong> · <strong>${s.paused??"—"} paused</strong> · ${s.total??adminBrandsCache.length} Food Pickup chains (Woolix OpenAPI)`;
+    renderBrandAdminTable();
   }catch(e){toast(e.message)}
 }
+
+$("#brandfilt")?.addEventListener("click",e=>{
+  const b=e.target.closest("button[data-bf]");if(!b)return;
+  brandListFilter=b.dataset.bf||"";
+  $("#brandfilt").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
+  renderBrandAdminTable();
+});
+$("#brandref")?.addEventListener("click",()=>loadBrandAdmin());
+
 $("#syncbr").onclick=async()=>{
   $("#syncbr").disabled=true;
   try{

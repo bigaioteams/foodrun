@@ -790,6 +790,15 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
   display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 16px;
 }
 .admin-toolbar select { min-width: 160px; }
+.admin-seg {
+  display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px;
+  border: 1px solid var(--line); background: rgba(0, 0, 0, 0.2);
+}
+.admin-seg button {
+  border: none; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700;
+  padding: 8px 14px; border-radius: 9px; cursor: pointer;
+}
+.admin-seg button.on { background: var(--surface-hover); color: var(--text); }
 
 /* —— Admin form controls (one theme everywhere) —— */
 .admin-body .field { margin: 12px 0; }
