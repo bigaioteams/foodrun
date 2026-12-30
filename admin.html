@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=admin-premium5">
+<link rel="stylesheet" href="foodrun.css?v=admin-premium6">
 </head>
 <body class="admin-body">
 
@@ -39,6 +39,7 @@
     <button type="button" data-tab="orders">Orders</button>
     <button type="button" data-tab="users">Users</button>
     <button type="button" data-tab="restaurants">Restaurants</button>
+    <button type="button" data-tab="shop">Shop</button>
     <button type="button" data-tab="settings">Settings</button>
   </div>
 
@@ -111,6 +112,27 @@
         </div>
       </div>
       <div id="brandlist" class="admin-table-wrap"></div>
+    </div>
+  </section>
+
+  <section id="tab-shop" class="hidden">
+    <div class="admin-panel">
+      <h3 style="margin:0 0 8px">Admin shop</h3>
+      <p class="lede" style="margin:0 0 14px">Buy for yourself — CVS bills your <strong>Woolix API credits</strong> at wholesale (no customer wallet). Orders appear under <strong>Orders</strong> with payment <code>woolix_credits</code>.</p>
+      <div class="admin-toolbar" style="margin-bottom:12px">
+        <span id="shopcredits" class="lede" style="margin:0;flex:1">Woolix credits: —</span>
+        <button type="button" class="btn ghost" id="shopref">Refresh</button>
+      </div>
+      <div class="field" style="max-width:20rem"><label>Label on order (optional)</label>
+        <input type="text" id="shopnote" placeholder="e.g. personal use" maxlength="120"></div>
+      <h4 style="margin:18px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">CVS ExtraCare coupons</h4>
+      <div id="admincvsshop" class="admin-shop-grid"></div>
+      <div id="shopresult" style="margin-top:16px"></div>
+    </div>
+    <div class="admin-panel">
+      <h3 style="margin:0 0 8px">Restaurant food</h3>
+      <p class="lede" style="margin:0 0 12px">Place food like a customer on the main site — completion uses Woolix credits on your API key. For retail checkout with a wallet, sign in on the storefront and top up under <strong>Users</strong>.</p>
+      <a href="/" target="_blank" rel="noopener" class="btn" style="text-decoration:none;display:inline-block">Open storefront</a>
     </div>
   </section>
 
@@ -231,6 +253,7 @@ $("#tabs").onclick=e=>{
   if(b.dataset.tab==="orders")loadOrders();
   if(b.dataset.tab==="users"){loadUsers();if(!selectedUserId)loadStats();}
   if(b.dataset.tab==="restaurants")loadBrandAdmin();
+  if(b.dataset.tab==="shop")loadShopAdmin();
 };
 
 let adminBrandsCache=[];
@@ -296,6 +319,63 @@ $("#brandfilt")?.addEventListener("click",e=>{
   renderBrandAdminTable();
 });
 $("#brandref")?.addEventListener("click",()=>loadBrandAdmin());
+
+async function loadShopAdmin(){
+  const grid=$("#admincvsshop");
+  const cred=$("#shopcredits");
+  if(grid)grid.innerHTML=`<p style="color:var(--dim);padding:12px">Loading…</p>`;
+  try{
+    const data=await api("/api/admin/shop");
+    const w=data.woolix||{};
+    if(cred){
+      const rem=w.credits_remaining!=null?w.credits_remaining:"—";
+      cred.textContent=`Woolix credits: ${rem} · $${w.credit_usd_rate??0.25}/credit (food + CVS on your key)`;
+    }
+  const offers=(data.cvs?.offers)||[];
+    if(!offers.length){
+      if(grid)grid.innerHTML=`<p style="color:var(--dim);padding:12px">No CVS offers available.</p>`;
+      return;
+    }
+    if(grid)grid.innerHTML=offers.map(o=>{
+      const cost=o.cost!=null?moneyNum(o.cost):"—";
+      const stock=o.sold_out?"Sold out":o.available!=null?`${o.available} in stock`:"In stock";
+      return `<div class="admin-shop-card">
+        <strong>${esc(o.label||`$${o.offer} off`)}</strong>
+        <p class="shop-meta">Wholesale ${cost} · ${esc(stock)}</p>
+        <div class="shop-buyrow">
+          <label class="shop-qty-lbl">Qty <input type="number" min="1" max="${o.max_qty||20}" value="1" data-shop-qty="${o.offer}"></label>
+          <button type="button" class="btn" data-shop-buy="${o.offer}" ${o.sold_out?"disabled":""}>Buy</button>
+        </div>
+      </div>`;
+    }).join("");
+    grid.querySelectorAll("[data-shop-buy]").forEach(btn=>{
+      btn.onclick=async()=>{
+        const offer=Number(btn.dataset.shopBuy);
+        const qtyInp=grid.querySelector(`[data-shop-qty="${offer}"]`);
+        const qty=Math.max(1,Math.min(20,Math.floor(Number(qtyInp?.value)||1)));
+        const note=($("#shopnote")?.value||"").trim();
+        btn.disabled=true;
+        const res=$("#shopresult");
+        if(res)res.innerHTML=`<p class="lede" style="margin:0">Buying… allow up to 90 seconds.</p>`;
+        try{
+          const r=await api("/api/admin/cvs/purchase",{method:"POST",body:JSON.stringify({offer,qty,note,admin_email:"admin"})});
+          const coupons=r.coupons||[];
+          const copyLabel=coupons.length===1?"Copy coupon":`Copy all ${coupons.length}`;
+          if(res)res.innerHTML=`
+            <p class="lede good" style="margin:0 0 10px">Order <code>${esc(r.order_id||"")}</code> · Woolix cost ${moneyNum(r.woolix_cost_usd)}${r.credits_used!=null?` · ${esc(r.credits_used)} credits used`:""}</p>
+            ${coupons.length?`<button type="button" class="btn" id="shopcopyall" style="width:100%;margin-bottom:10px">${esc(copyLabel)}</button>`:""}
+            ${coupons.map(c=>adminCvsCouponBlock(c)).join("")}
+            ${!coupons.length?"<p class=\"lede warn\">Coupons pending — check Orders or run validity check with the order ID.</p>":""}`;
+          $("#shopcopyall")?.addEventListener("click",()=>void copyText(adminFormatAllCvsCouponsPlain(coupons), "Copied"));
+          loadShopAdmin();
+        }catch(e){
+          if(res)res.innerHTML=`<p class="lede warn" style="margin:0">${esc(e.message)}</p>`;
+        }finally{btn.disabled=false}
+      };
+    });
+  }catch(e){toast(e.message);if(grid)grid.innerHTML="";}
+}
+$("#shopref")?.addEventListener("click",()=>loadShopAdmin());
 
 $("#syncbr").onclick=async()=>{
   $("#syncbr").disabled=true;

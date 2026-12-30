@@ -800,6 +800,20 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 }
 .admin-seg button.on { background: var(--surface-hover); color: var(--text); }
 
+.admin-shop-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px;
+}
+.admin-shop-card {
+  border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px;
+  background: linear-gradient(145deg, rgba(204, 0, 0, 0.06), rgba(0, 0, 0, 0.15));
+}
+.admin-shop-card strong { display: block; font-size: 15px; margin-bottom: 6px; }
+.admin-shop-card .shop-meta { font-size: 12px; color: var(--dim); margin: 0 0 12px; }
+.admin-shop-card .shop-buyrow { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.admin-shop-card .shop-qty-lbl { font-size: 11px; font-weight: 700; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.admin-shop-card .shop-qty-lbl input { width: 4rem; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg-soft); color: var(--text); }
+.admin-shop-card .shop-buyrow .btn { flex: 1; min-width: 5rem; }
+
 /* —— Admin form controls (one theme everywhere) —— */
 .admin-body .field { margin: 12px 0; }
 .admin-body .field label,
