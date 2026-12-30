@@ -268,16 +268,18 @@ function orderDetailRows(live,order){
 function orderDetailPanelHtml(payload){
   const live=payload.woolix||payload;
   const order=payload.order||{};
-  const st=live?.status||payload.status||order.status;
+  const st=String(payload.status||live?.status||order.status||"").toLowerCase();
   const rows=orderDetailRows(live,order);
-  const queuedNote=st==="queued"?`<p class="payhint" style="margin:0 0 12px">Queued — with the restaurant. Confirmation image appears when status is <strong>confirmed</strong>.</p>`:"";
+  rows.forEach((row,i)=>{if(row[0]==="Status")rows[i]=["Status",orderStatusLabel(st)];});
+  const queuedNote=st==="queued"?`<p class="payhint" style="margin:0 0 12px">Preparing — with the restaurant. Confirmation image appears when status is <strong>confirmed</strong>.</p>`:"";
+  const failedNote=st==="failed"?`<p class="payhint warn" style="margin:0 0 12px">This order did not complete.${live?.error||order.error?` ${esc(live?.error||order.error)}`:""}</p>`:"";
   const receiptBlock=st==="confirmed"?`
     <div class="receipt" id="ordreceiptimg-wrap">
       <p class="paysum-title">Confirmation</p>
       <img id="ordreceiptimg" alt="Order confirmation" style="max-width:100%;border-radius:12px;border:1px solid var(--line)">
     </div>
 `:"";
-  return `${queuedNote}
+  return `${queuedNote}${failedNote}
     <div class="receipt">${rows.map(([k,v])=>`<div class="r"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")}</div>
     ${receiptBlock}
     <div class="btnrow" style="margin-top:12px">
@@ -302,7 +304,7 @@ function bindOrderDetailActions(jobId,payload){
       }).catch(()=>toast("Could not download",1));
   });
   $("#ordtracklive")?.addEventListener("click",()=>{
-    const st=payload.status||payload.woolix?.status;
+    const st=String(payload.status||payload.woolix?.status||payload.order?.status||"").toLowerCase();
     closeSheet();
     S.job=jobId;
     if(st==="confirmed")fetchJobLive().then(d=>renderReceipt(d)).catch(()=>startTrack(jobId));
@@ -333,7 +335,20 @@ function fetchOrderStatus(jobId){
   }).then(r=>r.json().then(d=>{if(!r.ok)throw new Error(d.error||"Could not load order");return d;}));
 }
 function fetchJobLive(){
-  return fetchOrderStatus(S.job).then(d=>d.woolix);
+  return fetchOrderStatus(S.job).then(d=>({
+    ...(d.woolix||{}),
+    status:String(d.status||d.woolix?.status||"").toLowerCase(),
+    job_id:d.job_id||S.job,
+  }));
+}
+function refreshLiveOrderStatuses(rows,renderRows){
+  const stale=rows.filter(o=>o.job_id&&o.status!=="confirmed"&&o.status!=="failed");
+  if(!stale.length)return;
+  Promise.all(stale.slice(0,12).map(o=>fetchOrderStatus(o.job_id).then(d=>{
+    o.status=String(d.status||d.woolix?.status||o.status||"").toLowerCase();
+    if(o._local)rememberGuestOrder(o.job_id,{status:o.status,brandName:o.brand_name,storeName:o.store_name,customer_total:o.customer_total});
+    return o;
+  }).catch(()=>o))).then(()=>renderRows(rows));
 }
 function openOrderHistory(){
   const findForm=`<div class="field" style="margin-top:12px"><label>Find by order ID</label>
@@ -366,7 +381,7 @@ function openOrderHistory(){
             <span class="orderhist-when">${esc(when)}</span>
             <strong>${esc(o.brand_name||o.brand||"Order")}</strong>
             <span class="orderhist-meta">${esc(o.store_name||"")} · ${esc(orderStatusLabel(st))}${o.customer_total?` · ${esc(o.customer_total)}`:""}</span>
-            <span class="badge ${cls}">${esc(st)}</span>
+            <span class="badge ${cls}">${esc(st==="queued"?"preparing":st)}</span>
             ${o.job_id?`<span class="orderhist-meta" style="margin-top:6px">Tap for details &amp; confirmation</span>`:""}
           </button>`;
         }).join("");
@@ -391,10 +406,12 @@ function openOrderHistory(){
           [...(d.orders||[]),...guest].forEach(o=>{
             if(o.job_id)byJob.set(String(o.job_id),o);
           });
-          renderRows([...byJob.values()]);
+          const merged=[...byJob.values()];
+          renderRows(merged);
+          refreshLiveOrderStatuses(merged,renderRows);
         })
-        .catch(e=>{if(guest.length)renderRows(guest);else{const box=$("#orderhist");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;}});
-    }else renderRows(guest);
+        .catch(e=>{if(guest.length){renderRows(guest);refreshLiveOrderStatuses(guest,renderRows);}else{const box=$("#orderhist");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;}});
+    }else{renderRows(guest);refreshLiveOrderStatuses(guest,renderRows);}
   });
 }
 function syncAuthUI(){
@@ -1541,7 +1558,7 @@ function poll(){
   clearTimeout(S.pollTimer);
   fetchJobLive()
     .then(d=>{
-      const stt=d.status;
+      const stt=String(d.status||"").toLowerCase();
       if(stt==="confirmed"){renderReceipt(d);return}
       if(stt==="failed"){void reportJobStatus("failed",d).then(()=>renderFailed(d));return}
       S.pollTimer=setTimeout(poll,4000);
@@ -1604,6 +1621,11 @@ function renderReceipt(d){
 let lastJobRefund=null;
 function reportJobStatus(status,d){
   const err=d&&(d.error||d.message)||"";
+  if(status==="failed"){
+    rememberGuestOrder(S.job,{status:"failed",brandName:S.brand?.name,storeName:S.store?.name});
+    logOrder(buildClientLogRow("failed",{error:err}));
+    if(!S.user)return Promise.resolve(null);
+  }
   return fetch("/api/orders/job-update",{
     method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({job_id:S.job,status,error:err}),

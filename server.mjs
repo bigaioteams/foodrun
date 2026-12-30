@@ -9,6 +9,7 @@ import { fileURLToPath } from "url";
 import { randomUUID } from "crypto";
 import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-sync.mjs";
 import { isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
+import { normalizeWoolixStatus } from "./lib/woolix-status.mjs";
 import {
   cryptoRefundSnapshot,
   finalizeCheckout,
@@ -425,11 +426,11 @@ async function fetchWoolixOrder(jobId) {
 function syncLoggedOrderFromWoolix(jobId, woolixBody) {
   const logged = findLoggedOrder(jobId);
   if (!logged || !woolixBody) return logged;
-  const st = String(woolixBody.status || "").toLowerCase();
+  const norm = normalizeWoolixStatus(woolixBody);
   let logStatus = logged.status;
-  if (st === "confirmed") logStatus = "confirmed";
-  else if (st === "failed") logStatus = "failed";
-  else if (st && st !== "dry_run") logStatus = "queued";
+  if (norm === "confirmed") logStatus = "confirmed";
+  else if (norm === "failed") logStatus = "failed";
+  else if (norm === "queued" && logStatus !== "confirmed" && logStatus !== "failed") logStatus = "queued";
   const r = woolixBody.receipt || {};
   const items = Array.isArray(r.items) ? r.items.join(", ") : "";
   return upsertOrder(DATA_DIR, {
@@ -445,7 +446,7 @@ function syncLoggedOrderFromWoolix(jobId, woolixBody) {
     credits_used: woolixBody.credit_used ?? woolixBody.credits_used ?? logged.credits_used,
     credits_remaining: woolixBody.credit_remaining ?? woolixBody.credits_remaining ?? logged.credits_remaining,
     error:
-      st === "failed"
+      norm === "failed"
         ? String(woolixBody.error || woolixBody.message || logged.error || "failed")
         : logged.error || "",
     logged_at: new Date().toISOString(),
@@ -783,11 +784,12 @@ app.post("/api/orders/track", async (req, res) => {
     return;
   }
   const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || logged;
+  const status = normalizeWoolixStatus(woolix.data);
   res.json({
     ok: true,
     job_id: jobId,
-    status: woolix.data.status,
-    receipt_ready: woolix.data.status === "confirmed",
+    status,
+    receipt_ready: status === "confirmed",
     woolix: woolix.data,
     order,
   });
@@ -811,12 +813,12 @@ app.get("/api/orders/:jobId/status", async (req, res) => {
     return;
   }
   const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || access.order || findLoggedOrder(jobId);
-  const st = woolix.data.status;
+  const status = normalizeWoolixStatus(woolix.data);
   res.json({
     ok: true,
     job_id: jobId,
-    status: st,
-    receipt_ready: st === "confirmed",
+    status,
+    receipt_ready: status === "confirmed",
     woolix: woolix.data,
     order,
   });
@@ -836,8 +838,15 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
     res.status(502).json({ error: woolix.error || "Could not verify order" });
     return;
   }
-  if (woolix.data.status !== "confirmed") {
-    res.status(404).json({ error: "Receipt not ready — restaurant has not confirmed yet (still queued)." });
+  const woolixSt = normalizeWoolixStatus(woolix.data);
+  if (woolixSt === "failed") {
+    res.status(404).json({
+      error: String(woolix.data.error || woolix.data.message || "Order failed — no confirmation image."),
+    });
+    return;
+  }
+  if (woolixSt !== "confirmed") {
+    res.status(404).json({ error: "Receipt not ready — still preparing with the restaurant." });
     return;
   }
 
