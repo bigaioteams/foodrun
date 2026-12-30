@@ -913,9 +913,29 @@ function refreshCheckoutSheetTotals(){
   syncCardFieldUI(brandCartInfo());
 }
 function itemsSummary(){return S.cart.map(l=>`${l.qty}× ${l.name}`).join(", ")}
-async function copyText(t){
-  try{await navigator.clipboard.writeText(t);toast("Copied");}
-  catch{toast("Copy failed",1)}
+async function copyText(t,okMsg){
+  const s=String(t??"");
+  const okToast=()=>toast(okMsg||"Copied");
+  try{
+    if(navigator.clipboard?.writeText){
+      await navigator.clipboard.writeText(s);
+      okToast();
+      return;
+    }
+  }catch{/* fall through */}
+  try{
+    const ta=document.createElement("textarea");
+    ta.value=s;
+    ta.setAttribute("readonly","");
+    ta.style.cssText="position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok=document.execCommand("copy");
+    document.body.removeChild(ta);
+    if(ok){okToast();return}
+  }catch{/* fall through */}
+  toast("Could not copy",1);
 }
 function brandCartInfo(){return brandBySlug[S.brand.slug]}
 function creditsEstimate(){
@@ -1022,7 +1042,7 @@ function cvsCopyAllBar(count){
   const n=count===1?"1 coupon":"all "+count;
   return `<div class="cvs-copyall-bar">
     <button type="button" class="btn cvs-copyall-btn">Copy ${n} at once</button>
-    <span class="payhint cvs-copyall-hint">Same layout Woolix uses — blank line between each coupon</span>
+    <span class="payhint cvs-copyall-hint">ExtraCare #, phone, expiry, and barcode link — blank line between coupons</span>
   </div>`;
 }
 function bindCvsCopyAll(container,coupons,fallback){
@@ -1030,9 +1050,7 @@ function bindCvsCopyAll(container,coupons,fallback){
   if(!btn||!coupons?.length)return;
   btn.onclick=()=>{
     const text=formatAllCvsCouponsPlain(coupons,fallback);
-    navigator.clipboard?.writeText(text)
-      .then(()=>toast(coupons.length>1?`Copied ${coupons.length} coupons`:"Copied coupon"))
-      .catch(()=>toast("Could not copy",1));
+    void copyText(text,coupons.length>1?`Copied ${coupons.length} coupons`:"Copied coupon");
   };
 }
 function cvsCouponsBlock(coupons,fallback){
@@ -1075,7 +1093,7 @@ function bindCvsCopyButtons(root){
   (root||document).querySelectorAll("[data-cvs-copy]").forEach(btn=>{
     btn.onclick=()=>{
       const t=btn.dataset.cvsCopy||btn.textContent||"";
-      navigator.clipboard?.writeText(t.replace(/\s+/g,"").trim()||t.trim()).then(()=>toast("Copied")).catch(()=>toast("Could not copy",1));
+      void copyText(t.replace(/\s+/g,"").trim()||t.trim());
     };
   });
 }
@@ -1211,7 +1229,7 @@ function renderBrands(){
   const paused=BRANDS.filter(b=>(S.avail||{})[b.slug]&&b.woolixOffline);
   if(!avail.length){
     $("#brandhint").textContent=paused.length
-      ?`${paused.length} chain(s) near this ZIP are temporarily unavailable on Woolix (e.g. Applebee’s). Try another restaurant.`
+      ?`${paused.length} chain(s) near this ZIP are temporarily unavailable (e.g. Applebee’s). Try another restaurant.`
       :"No restaurants found near this ZIP — try another code.";
     $("#brandgrid").innerHTML="";
     return;
@@ -1239,7 +1257,7 @@ function renderBrands(){
 /* ============ step 3: stores ============ */
 function loadStores(slug){
   S.brand=brandBySlug[slug];
-  if(S.brand?.woolixOffline){toast("This chain is temporarily unavailable for orders on Woolix.",1);setStep(2);return}
+  if(S.brand?.woolixOffline){toast("This chain is temporarily unavailable for orders right now.",1);setStep(2);return}
   S.stores=[];S.cart=[];S.mode=S.brand.fulfill[0];
   $("#storebrand").textContent=S.brand.name;
   $("#storehead").textContent=S.brand.name+" near "+S.zip;
@@ -1510,7 +1528,7 @@ function renderCart(){
 /* ============ review + checkout ============ */
 $("#reviewbtn").onclick=()=>{
   const b=brandCartInfo();
-  if(b?.woolixOffline){toast("This chain can't be ordered right now (Woolix offline).",1);return}
+  if(b?.woolixOffline){toast("This chain can't be ordered right now.",1);return}
   const items=S.cart.map(l=>{
     const it={product_id:l.product_id,name:l.name,quantity:l.qty};
     if(l.choice_ids&&l.choice_ids.length)it.choice_ids=l.choice_ids;
@@ -1721,13 +1739,6 @@ function paymentSummaryHtml(lp,d){
     parts.push(`<div class="r"><span class="k">You were charged</span><span class="v good">${money(charged)}</span></div>`);
     if(bal!=null)parts.push(`<div class="r"><span class="k">Balance remaining</span><span class="v"><strong>${money(bal)}</strong></span></div>`);
   }
-  const used=d&&(d.credit_used!=null?d.credit_used:d.credits_used);
-  const rem=d&&(d.credit_remaining!=null?d.credit_remaining:d.credits_remaining);
-  if(used!=null&&used!==""){
-    parts.push(`<div class="paysum-title" style="margin-top:10px">Woolix credits</div>`);
-    parts.push(`<div class="r"><span class="k">Credits used</span><span class="v">${esc(String(used))}</span></div>`);
-    if(rem!=null&&rem!=="")parts.push(`<div class="r"><span class="k">Credits left</span><span class="v">${esc(String(rem))}</span></div>`);
-  }
   if(!parts.length)return "";
   return `<div class="receipt paysummary">${parts.join("")}</div>`;
 }
@@ -1881,9 +1892,9 @@ function cryptoRefundCardHtml(lp,jobId){
   const email=S.user?.email||"";
   const rows=[
     ["Status","Order failed — refund owed (crypto)"],
-    ["Refund reference",checkout||`(use Woolix job below)`],
+    ["Refund reference",checkout||`(use order ID below)`],
     ["Amount to refund",amt!=null?money(amt):(S.feeQuote?money(customerCheckoutTotal()):"—")],
-    ["Woolix job ID",job||"—"],
+    ["Order ID",job||"—"],
     prov==="nowpayments"?["NOWPayments payment ID",npPay||"—"]:null,
     prov==="nowpayments"?["NOWPayments invoice ID",npInv||"—"]:null,
     prov==="manual"?["Payment type","Manual crypto (include your wallet tx in support email)"]:null,
@@ -1910,7 +1921,7 @@ function bindCopyRefund(lp,jobId){
       lp.nowpaymentsPaymentId?`NOWPayments payment: ${lp.nowpaymentsPaymentId}`:"",
       S.user?.email?`Email: ${S.user.email}`:"",
     ].filter(Boolean).join("\n");
-    navigator.clipboard?.writeText(text).then(()=>toast("Copied")).catch(()=>toast("Could not copy",1));
+    void copyText(text);
   });
 }
 function renderFailed(d){
@@ -1942,7 +1953,7 @@ function renderFailed(d){
     <p class="sub">${esc(err)}</p>
     ${refundNote}
     ${cryptoCard}
-    ${S.brand?.woolixOffline?"<p class=\"payhint warn\">This restaurant chain is temporarily offline on Woolix — ordering is not possible yet.</p>":""}
+    ${S.brand?.woolixOffline?"<p class=\"payhint warn\">This restaurant chain is temporarily unavailable — ordering is not possible yet.</p>":""}
     <div class="btnrow"><button class="btn" id="failretry">Try again</button>
     <button type="button" class="btn ghost" id="failnew">New order</button></div>`;
   $("#failretry")?.addEventListener("click",()=>location.reload());

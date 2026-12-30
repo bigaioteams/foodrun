@@ -164,6 +164,22 @@ const $=s=>document.querySelector(s);
 let PASS=sessionStorage.getItem("fr_admin_pass")||"";
 
 function toast(m){const t=$("#toast");t.textContent=m;t.classList.remove("hidden");setTimeout(()=>t.classList.add("hidden"),2600)}
+async function copyText(t,okMsg){
+  const s=String(t??"");
+  const okToast=()=>toast(okMsg||"Copied");
+  try{
+    if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(s);okToast();return}
+  }catch{/* fall through */}
+  try{
+    const ta=document.createElement("textarea");
+    ta.value=s;ta.setAttribute("readonly","");ta.style.cssText="position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);ta.focus();ta.select();
+    const ok=document.execCommand("copy");
+    document.body.removeChild(ta);
+    if(ok){okToast();return}
+  }catch{/* fall through */}
+  toast("Could not copy");
+}
 function hdr(){return PASS?{"Content-Type":"application/json","X-Admin-Password":PASS}:{"Content-Type":"application/json"}}
 async function api(path,opts={}){
   const r=await fetch(path,{...opts,headers:{...hdr(),...opts.headers}});
@@ -368,9 +384,7 @@ async function adminOrderDetails(jobId){
       el.querySelector("#admrecref")?.addEventListener("click",()=>{el.remove();adminOrderDetails(jobId);});
       el.querySelector("#admcvscopyall")?.addEventListener("click",()=>{
         const text=adminFormatAllCvsCouponsPlain(coupons,o.cvs_label);
-        navigator.clipboard?.writeText(text)
-          .then(()=>toast(coupons.length>1?`Copied ${coupons.length} coupons`:"Copied coupon"))
-          .catch(()=>toast("Could not copy"));
+        void copyText(text,coupons.length>1?`Copied ${coupons.length} coupons`:"Copied coupon");
       });
       await loadOrders();
       return;
