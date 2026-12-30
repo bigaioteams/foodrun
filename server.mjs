@@ -1130,18 +1130,21 @@ app.post("/api/admin/crypto/confirm", async (req, res) => {
     return;
   }
 
+  const forcePlace = req.body?.force_place === true;
   let p = sync.pending;
   const st = sync.remote_status || p.payment_status || "unknown";
-  const payable = sync.paid || sync.admin_payable;
+  let payable = sync.paid || sync.admin_payable;
+  if (forcePlace) payable = true;
 
   if (p.job_id) {
-    persistPendingCheckoutOrder(p, { status: "queued", job_id: p.job_id, crypto_payment_status: st });
+    const payNote = forcePlace ? `admin override (${st})` : st;
+    persistPendingCheckoutOrder(p, { status: "queued", job_id: p.job_id, crypto_payment_status: payNote });
     res.json({
       ok: true,
       outcome: "already_placed",
       message: payable
-        ? `Queued = order is with the restaurant (Woolix job ${p.job_id}). Crypto marked OK (${st}).`
-        : `Order already queued (job ${p.job_id}). NOWPayments status: ${st} — not enough to auto-place, but job exists.`,
+        ? `Queued = order is with the restaurant (Woolix job ${p.job_id}).${forcePlace ? " Payment overridden by admin." : ` Crypto: ${st}.`}`
+        : `Order already queued (job ${p.job_id}). NOWPayments status: ${st}.`,
       job_id: p.job_id,
       payment_status: st,
       checkout_id: checkoutId,
@@ -1161,11 +1164,11 @@ app.post("/api/admin/crypto/confirm", async (req, res) => {
     return;
   }
 
-  if (!isPaidStatus(p.payment_status) && isAdminPayableStatus(st)) {
+  if (!isPaidStatus(p.payment_status) && (isAdminPayableStatus(st) || forcePlace)) {
     p = {
       ...p,
       status: "paid",
-      payment_status: st,
+      payment_status: forcePlace && !isAdminPayableStatus(st) ? `admin_override (${st})` : st,
     };
     upsertPending(DATA_DIR, p);
   }

@@ -265,8 +265,9 @@ function orderTable(rows){
     const showConfirm=cryptoNeedsAdminAction(o);
     const actLabel=o.job_id?"Confirm payment":"Confirm & place";
     const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm" data-confirm-crypto="${esc(cid)}" title="Refresh NOWPayments and place if needed" style="font-size:12px;padding:6px 10px;white-space:nowrap">${actLabel}</button>`:"";
+    const force=!o.job_id&&cid?`<button type="button" class="btn crypto-force" data-force-crypto="${esc(cid)}" title="Place Woolix order without waiting on NOWPayments" style="font-size:11px;padding:6px 10px">Force place</button>`:"";
     const details=o.job_id?`<button type="button" class="btn order-details" data-view-job="${esc(o.job_id)}" style="font-size:12px;padding:6px 10px;white-space:nowrap">Order &amp; receipt</button>`:"";
-    const actions=(act||details)?`<div class="admin-order-actions">${details}${act}</div>`:"";
+    const actions=(act||details||force)?`<div class="admin-order-actions">${details}${act}${force}</div>`:"";
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(st)}</span></td>
@@ -339,21 +340,32 @@ function bindOrderDetailButtons(){
     btn.onclick=()=>adminOrderDetails(btn.dataset.viewJob);
   });
 }
-async function adminConfirmCrypto(checkoutId,btn){
+async function adminConfirmCrypto(checkoutId,btn,force){
   if(btn)btn.disabled=true;
   try{
     const r=await fetch("/api/admin/crypto/confirm",{
-      method:"POST",headers:hdr(),body:JSON.stringify({checkout_id:checkoutId}),
+      method:"POST",headers:hdr(),body:JSON.stringify({checkout_id:checkoutId,force_place:!!force}),
     });
     const d=await r.json().catch(()=>({}));
     if(r.ok&&d.ok){toast(d.message||"Order placed");await loadOrders();await loadStats();return;}
-    throw new Error(d.message||d.error||"Could not confirm payment");
+  const msg=d.message||d.error||"Could not confirm payment";
+  if(!force&&d.outcome==="awaiting_payment"){
+    toast(msg+" — use Force place if they already paid.",1);
+    return;
+  }
+    throw new Error(msg);
   }catch(e){toast(e.message,1);}
   finally{if(btn)btn.disabled=false;}
 }
 function bindCryptoConfirmButtons(){
   document.querySelectorAll("[data-confirm-crypto]").forEach(btn=>{
-    btn.onclick=()=>adminConfirmCrypto(btn.dataset.confirmCrypto,btn);
+    btn.onclick=()=>adminConfirmCrypto(btn.dataset.confirmCrypto,btn,false);
+  });
+  document.querySelectorAll("[data-force-crypto]").forEach(btn=>{
+    btn.onclick=()=>{
+      if(!confirm("Place the Woolix order even if NOWPayments is still waiting? Only do this if the customer already paid."))return;
+      adminConfirmCrypto(btn.dataset.forceCrypto,btn,true);
+    };
   });
 }
 function renderWoolixStrip(w){
