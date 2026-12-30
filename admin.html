@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=admin-premium">
+<link rel="stylesheet" href="foodrun.css?v=admin-premium2">
 </head>
 <body class="admin-body">
 
@@ -126,7 +126,7 @@
         <input type="number" id="cvsmarkup" min="0" max="500" step="1" placeholder="0"></div>
       <p style="font-size:12px;color:var(--dim);margin:-4px 0 10px">Used when a fixed price below is blank (e.g. 50 = charge 1.5× Woolix cost).</p>
       <div class="field"><label>Fixed customer price per coupon face value ($ off)</label></div>
-      <div id="cvsdenomgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-bottom:12px"></div>
+      <div id="cvsdenomgrid" class="admin-cvs-denom-grid"></div>
       <button type="button" class="btn" id="cvssave">Save CVS pricing</button>
     </div>
     <div class="admin-panel">
@@ -513,9 +513,9 @@ $("#filt").onchange=loadOrders;
 const CVS_DENOMS=[2,3,4,5,6,7,8,9,10,12,15];
 function renderCvsDenomInputs(prices){
   $("#cvsdenomgrid").innerHTML=CVS_DENOMS.map(d=>`
-    <label style="font-size:12px;display:block">
-      <span style="color:var(--dim);display:block;margin-bottom:4px">$${d} off coupon</span>
-      <input type="number" min="0" step="0.01" data-cvs-denom="${d}" placeholder="auto" value="${prices&&prices[d]!=null?prices[d]:""}" style="width:100%">
+    <label>
+      <span>$${d} off coupon</span>
+      <input type="number" min="0" step="0.01" data-cvs-denom="${d}" placeholder="auto" value="${prices&&prices[d]!=null?prices[d]:""}">
     </label>`).join("");
 }
 $("#cvssave").onclick=async()=>{
