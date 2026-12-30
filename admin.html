@@ -309,10 +309,44 @@ function adminDetailRows(d){
     ["Job",d.job_id||o.job_id],
   ].filter(([,v])=>v!=null&&v!==""&&v!=="—");
 }
+function adminCvsCouponBlock(c,title){
+  const t=c.label||(c.offer!=null?`CVS $${c.offer} off`:title||"CVS coupon");
+  const rows=[
+    ["ExtraCare #",c.extracare_number],
+    ["Phone",c.phone],
+    ["Expires",c.expiration||c.expiration_date],
+  ].filter(([,v])=>v!=null&&v!=="");
+  const bar=c.barcode_url||"";
+  return `<div class="admin-cvs-card" style="margin-top:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:rgba(204,0,0,0.06)">
+    <strong style="display:block;margin-bottom:8px;font-size:15px">${esc(t)}</strong>
+    ${rows.map(([k,v])=>`<div style="font-size:13px;margin:6px 0"><span style="color:var(--dim);display:inline-block;min-width:6.5rem">${esc(k)}:</span> <code>${esc(String(v))}</code></div>`).join("")}
+    ${bar?`<p style="font-size:11px;color:var(--dim);margin:10px 0 6px">Barcode</p>
+      <a href="${esc(bar)}" target="_blank" rel="noopener"><img src="${esc(bar)}" alt="Barcode" style="max-width:100%;border-radius:8px;border:1px solid var(--line);background:#fff"></a>
+      <a href="${esc(bar)}" target="_blank" rel="noopener" style="font-size:11px;word-break:break-all;display:block;margin-top:6px">${esc(bar)}</a>`:""}
+  </div>`;
+}
 async function adminOrderDetails(jobId){
   try{
     const d=await api("/api/orders/"+encodeURIComponent(jobId)+"/status");
     const st=d.status;
+    if(d.cvs){
+      const o=d.order||{};
+      const coupons=Array.isArray(d.cvs_coupons)?d.cvs_coupons:[];
+      const html=`<h3>CVS order</h3>
+        <p class="lede" style="margin:0 0 10px">${esc(o.items_summary||o.cvs_label||"CVS coupons")} · ${esc(o.customer_total||"")} · ${esc(o.user_email||"")}</p>
+        <p style="font-size:12px;color:var(--dim);margin:0 0 8px">Order ID: <code>${esc(o.woolix_cvs_order_id||o.job_id||jobId)}</code></p>
+        ${coupons.length?coupons.map(c=>adminCvsCouponBlock(c,o.cvs_label)).join(""):`<p style="color:var(--dim)">No coupon details on file.</p>`}
+        <button type="button" class="btn ghost" id="admrecref" style="width:100%;margin-top:12px">Refresh</button>`;
+      const el=document.createElement("div");
+      el.className="admin-modal-backdrop";
+      el.innerHTML=`<div class="admin-panel" style="max-width:520px;width:calc(100% - 24px);max-height:90vh;overflow:auto;margin:auto">${html}<button type="button" class="btn ghost" id="admclose" style="width:100%;margin-top:12px">Close</button></div>`;
+      el.onclick=e=>{if(e.target===el)el.remove();};
+      document.body.appendChild(el);
+      el.querySelector("#admclose")?.addEventListener("click",()=>el.remove());
+      el.querySelector("#admrecref")?.addEventListener("click",()=>{el.remove();adminOrderDetails(jobId);});
+      await loadOrders();
+      return;
+    }
     const rows=adminDetailRows(d);
     const queued=st==="queued"?`<p class="lede" style="margin:0 0 12px">Queued = with the restaurant. Confirmation image loads when live status is <strong>confirmed</strong>.</p>`:"";
     const img=st==="confirmed"?`<div id="admreceiptwrap" style="margin-top:12px"><p style="font-size:12px;color:var(--dim);margin:0 0 8px">Confirmation image</p><img id="admreceipt" alt="Receipt" style="max-width:100%;border-radius:10px;border:1px solid var(--line)"></div>`:"";

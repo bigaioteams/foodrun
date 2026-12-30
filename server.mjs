@@ -400,7 +400,51 @@ function findLoggedOrder(jobId) {
 
 function isCvsLoggedOrder(order) {
   if (!order) return false;
-  return order.brand === "cvs" || String(order.brand_name || "").toLowerCase() === "cvs";
+  if (order.brand === "cvs") return true;
+  if (String(order.brand_name || "").toLowerCase() === "cvs") return true;
+  if (Array.isArray(order.cvs_coupons) && order.cvs_coupons.length) return true;
+  if (String(order.items_summary || "").toLowerCase().includes("cvs")) return true;
+  return false;
+}
+
+async function fetchCvsWoolixOrderById(orderId) {
+  if (!API_KEY) return { ok: false, error: "FOODRUN_API_KEY is not set on the server." };
+  const id = String(orderId || "").trim();
+  if (!id) return { ok: false, error: "order_id required" };
+  try {
+    const upstream = await fetch(`${API_BASE}/cvs/api/v1/orders/${encodeURIComponent(id)}`, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}` },
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return {
+        ok: false,
+        status: upstream.status,
+        error: data.error || data.message || `Woolix HTTP ${upstream.status}`,
+        data,
+      };
+    }
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: e.message || "Could not reach Woolix." };
+  }
+}
+
+async function enrichCvsLoggedOrder(order) {
+  if (!order || !isCvsLoggedOrder(order)) return order;
+  if (Array.isArray(order.cvs_coupons) && order.cvs_coupons.length) return order;
+  const oid = String(order.woolix_cvs_order_id || order.job_id || "").trim();
+  if (!oid.startsWith("cvs_")) return order;
+  const woolix = await fetchCvsWoolixOrderById(oid);
+  if (!woolix.ok || !Array.isArray(woolix.data?.coupons) || !woolix.data.coupons.length) return order;
+  const next = {
+    ...order,
+    cvs_coupons: woolix.data.coupons,
+    woolix_cvs_order_id: woolix.data.order_id || oid,
+    cvs_label: woolix.data.label || order.cvs_label,
+  };
+  upsertOrder(DATA_DIR, next);
+  return next;
 }
 
 function cvsOrderStatusPayload(jobId, order) {
@@ -859,7 +903,8 @@ app.post("/api/orders/track", async (req, res) => {
     return;
   }
   if (isCvsLoggedOrder(logged)) {
-    res.json(cvsOrderStatusPayload(jobId, logged));
+    const order = await enrichCvsLoggedOrder(logged);
+    res.json(cvsOrderStatusPayload(jobId, order));
     return;
   }
   const woolix = await fetchWoolixOrder(jobId);
@@ -890,7 +935,8 @@ app.get("/api/orders/:jobId/status", async (req, res) => {
 
   const logged = access.order || findLoggedOrder(jobId);
   if (isCvsLoggedOrder(logged)) {
-    res.json(cvsOrderStatusPayload(jobId, logged));
+    const order = await enrichCvsLoggedOrder(logged);
+    res.json(cvsOrderStatusPayload(jobId, order));
     return;
   }
 
@@ -1029,15 +1075,18 @@ app.post("/api/cvs/purchase", async (req, res) => {
       throw new Error(order.error || order.message || "CVS purchase failed");
     }
     const coupons = extractCvsCoupons(order);
+    const woolixOrderId = order.order_id ? String(order.order_id) : idem;
     upsertOrder(DATA_DIR, {
       id: randomUUID(),
       logged_at: new Date().toISOString(),
-      job_id: order.id ? String(order.id) : idem,
+      job_id: woolixOrderId,
+      woolix_cvs_order_id: woolixOrderId,
       status: st === "partial" ? "queued" : "confirmed",
       brand: "cvs",
       brand_name: "CVS",
       store_name: "Coupons",
-      items_summary: `CVS $${offer} off × ${qty}`,
+      items_summary: order.label || `CVS $${offer} off × ${qty}`,
+      cvs_label: order.label || `CVS $${offer} off`,
       payment_method: "balance",
       balance_charged: total,
       customer_total: moneyUsd(total),
@@ -1050,6 +1099,7 @@ app.post("/api/cvs/purchase", async (req, res) => {
     res.json({
       ok: true,
       status: order.status,
+      order_id: woolixOrderId,
       coupons,
       total,
       unit_price: unit,

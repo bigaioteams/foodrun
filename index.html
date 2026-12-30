@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251230f">
+<link rel="stylesheet" href="foodrun.css?v=20251231a">
 </head>
 <body>
 
@@ -324,14 +324,14 @@ function bindOrderDetailActions(jobId,payload){
 }
 function cvsOrderDetailHtml(order,coupons){
   const o=order||{};
-  return `<p class="payhint good" style="margin:0 0 10px">CVS ExtraCare coupons (digital codes — not files)</p>
+  return `<p class="payhint good" style="margin:0 0 10px">CVS ExtraCare coupons</p>
     <div class="receipt">
       <div class="r"><span class="k">Total</span><span class="v">${esc(o.customer_total||"")}</span></div>
-      <div class="r"><span class="k">What you bought</span><span class="v">${esc(o.items_summary||"CVS coupons")}</span></div>
-      <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.job_id||"")}</code></span></div>
+      <div class="r"><span class="k">What you bought</span><span class="v">${esc(o.items_summary||o.cvs_label||"CVS coupons")}</span></div>
+      <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.woolix_cvs_order_id||o.job_id||"")}</code></span></div>
     </div>
-    <p class="payhint" style="margin:12px 0 8px;font-size:12px">Tap a code to copy. You can reopen this anytime from <strong>Track order</strong> while signed in.</p>
-    ${coupons.length?cvsCouponsHtml(coupons):`<p class="payhint warn">No codes stored for this order — contact support with the order ID above.</p>`}`;
+    <p class="payhint" style="margin:12px 0 8px;font-size:12px">Use ExtraCare # or phone at CVS · open barcode image at checkout. Saved under <strong>Track order</strong>.</p>
+    ${coupons.length?cvsCouponsHtml(coupons,o.cvs_label):`<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>`}`;
 }
 function openCustomerOrderDetail(jobId){
   sheet(`<h3>Order details</h3><p class="sub">Job <code>${esc(jobId)}</code></p><div id="orddet">Loading…</div>`,
@@ -995,29 +995,37 @@ $("#zipin").addEventListener("keydown",e=>{if(e.key==="Enter")$("#zipgo").click(
 $("#keybtn").onclick=openKey;
 $("#cvspromo")?.addEventListener("click",openCvsCoupons);
 
-function cvsCodeText(c){
-  if(c==null)return "—";
-  if(typeof c==="string")return c;
-  return c.code||c.barcode||c.coupon_code||c.pin||c.number||c.id||"";
+function cvsCouponTitle(c,fallback){
+  if(c?.label)return c.label;
+  if(c?.offer!=null)return `CVS $${c.offer} off`;
+  return fallback||"CVS coupon";
 }
-function formatCvsCodeDisplay(raw){
-  const s=String(raw||"").replace(/\s+/g,"");
-  if(s.length>=12&&/^\d+$/.test(s))return s.replace(/(.{4})/g,"$1 ").trim();
-  if(s.length>=8)return s.replace(/(.{4})/g,"$1 ").trim();
-  return String(raw||"").trim();
+function cvsDetailRow(label,value){
+  if(value==null||value==="")return "";
+  const v=String(value);
+  return `<div class="cvs-dl-row"><span class="cvs-dl-k">${esc(label)}</span>
+    <strong class="cvs-dl-v">${esc(v)}</strong>
+    <button type="button" class="btn ghost cvs-copy-sm" data-cvs-copy="${esc(v)}">Copy</button></div>`;
 }
-function cvsCouponsHtml(coupons){
+function cvsCouponsHtml(coupons,defaultTitle){
   if(!Array.isArray(coupons)||!coupons.length)return "";
   return `<div class="cvs-codes">${coupons.map(c=>{
-    const raw=cvsCodeText(c);
-    const display=formatCvsCodeDisplay(raw);
-    const exp=c.expiration||c.expires_at||c.expires||c.exp_date||"";
-    const label=c.label||c.description||"";
-    return `<div class="cvs-code-card">
-      ${label?`<div class="cvs-code-label">${esc(label)}</div>`:""}
-      <button type="button" class="cvs-code-chip" data-cvs-copy="${esc(raw)}" title="Tap to copy">${esc(display||"—")}</button>
-      ${exp?`<div class="cvs-code-exp">Expires ${esc(String(exp))}</div>`:""}
-    </div>`;
+    const title=cvsCouponTitle(c,defaultTitle);
+    const ec=c.extracare_number||c.extracare||"";
+    const phone=c.phone||"";
+    const exp=c.expiration||c.expiration_date||"";
+    const barcode=c.barcode_url||"";
+    return `<article class="cvs-deliverable">
+      <h4 class="cvs-deliverable-title">${esc(title)}</h4>
+      ${cvsDetailRow("ExtraCare #",ec)}
+      ${cvsDetailRow("Phone",phone)}
+      ${exp?`<div class="cvs-dl-row"><span class="cvs-dl-k">Expires</span><strong class="cvs-dl-v">${esc(exp)}</strong></div>`:""}
+      ${barcode?`<p class="cvs-bar-label">Barcode</p>
+        <a class="cvs-bar-link" href="${esc(barcode)}" target="_blank" rel="noopener noreferrer">
+          <img class="cvs-barcode-img" src="${esc(barcode)}" alt="CVS ExtraCare barcode" loading="lazy">
+        </a>
+        <a class="cvs-bar-url" href="${esc(barcode)}" target="_blank" rel="noopener noreferrer">${esc(barcode)}</a>`:""}
+    </article>`;
   }).join("")}</div>`;
 }
 function bindCvsCopyButtons(root){

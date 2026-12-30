@@ -206,21 +206,24 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
   .sheet.sheet-cvs { width: min(520px, 100%); }
 }
 .cvs-result { margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-soft); font-size: 13px; }
-.cvs-codes { display: grid; gap: 10px; margin-top: 4px; }
-.cvs-code-card {
-  padding: 12px 14px; border-radius: 12px; border: 1px dashed rgba(204, 0, 0, 0.35);
-  background: linear-gradient(135deg, rgba(204, 0, 0, 0.08), transparent);
+.cvs-codes { display: grid; gap: 12px; margin-top: 4px; }
+.cvs-deliverable {
+  padding: 14px 14px 12px; border-radius: 14px; border: 1px solid rgba(204, 0, 0, 0.28);
+  background: linear-gradient(155deg, rgba(204, 0, 0, 0.09), rgba(0, 0, 0, 0.15));
 }
-.cvs-code-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
-.cvs-code-chip {
-  display: block; width: 100%; text-align: center; padding: 14px 10px; margin: 0;
-  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
-  font-size: clamp(1rem, 4vw, 1.25rem); font-weight: 800; letter-spacing: 0.12em;
-  color: #fff; background: #0d0f14; border: 1px solid var(--line); border-radius: 10px;
-  cursor: pointer; transition: border-color 0.15s, transform 0.12s;
+.cvs-deliverable-title { margin: 0 0 10px; font-size: 15px; font-weight: 800; letter-spacing: -0.02em; }
+.cvs-dl-row {
+  display: grid; grid-template-columns: 5.5rem 1fr auto; gap: 8px; align-items: center;
+  padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 13px;
 }
-.cvs-code-chip:hover { border-color: rgba(204, 0, 0, 0.5); transform: translateY(-1px); }
-.cvs-code-exp { margin-top: 8px; font-size: 11px; color: var(--muted); text-align: center; }
+.cvs-dl-row:last-of-type { border-bottom: 0; }
+.cvs-dl-k { color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.cvs-dl-v { font-family: ui-monospace, Consolas, monospace; font-weight: 700; word-break: break-all; }
+.cvs-copy-sm { padding: 4px 8px !important; font-size: 11px !important; border-radius: 8px !important; }
+.cvs-bar-label { margin: 12px 0 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+.cvs-bar-link { display: block; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
+.cvs-barcode-img { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto; }
+.cvs-bar-url { display: block; margin-top: 6px; font-size: 10px; color: var(--muted); word-break: break-all; }
 
 .hero-meta {
   margin: 14px 0 0; font-size: 12px; color: var(--muted); font-weight: 500;
