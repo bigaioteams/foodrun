@@ -13,6 +13,7 @@ import { normalizeWoolixStatus } from "./lib/woolix-status.mjs";
 import {
   customerPriceForOffer,
   extractCvsCoupons,
+  woolixCvsOrderId,
   isCvsOfferSoldOut,
   mergeCvsConfig,
   normalizeCvsPurchasePatch,
@@ -434,17 +435,44 @@ async function enrichCvsLoggedOrder(order) {
   if (!order || !isCvsLoggedOrder(order)) return order;
   if (Array.isArray(order.cvs_coupons) && order.cvs_coupons.length) return order;
   const oid = String(order.woolix_cvs_order_id || order.job_id || "").trim();
-  if (!oid.startsWith("cvs_")) return order;
-  const woolix = await fetchCvsWoolixOrderById(oid);
-  if (!woolix.ok || !Array.isArray(woolix.data?.coupons) || !woolix.data.coupons.length) return order;
+  if (!oid) return order;
+  const { coupons, woolixOrder } = await waitForCvsCouponsFromWoolix(oid, { maxMs: 12_000, intervalMs: 1500 });
+  if (!coupons.length) return order;
   const next = {
     ...order,
-    cvs_coupons: woolix.data.coupons,
-    woolix_cvs_order_id: woolix.data.order_id || oid,
-    cvs_label: woolix.data.label || order.cvs_label,
+    cvs_coupons: coupons,
+    woolix_cvs_order_id: woolixCvsOrderId(woolixOrder) || oid,
+    cvs_label: woolixOrder?.label || order.cvs_label,
+    job_id: woolixCvsOrderId(woolixOrder) || order.job_id,
   };
   upsertOrder(DATA_DIR, next);
   return next;
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Woolix CVS buy can take a few seconds; coupons may arrive after status delivered. */
+async function waitForCvsCouponsFromWoolix(orderId, opts = {}) {
+  const maxMs = opts.maxMs ?? 90_000;
+  const intervalMs = opts.intervalMs ?? 2000;
+  const started = Date.now();
+  let lastOrder = null;
+  while (Date.now() - started < maxMs) {
+    const woolix = await fetchCvsWoolixOrderById(orderId);
+    if (woolix.ok && woolix.data) {
+      lastOrder = woolix.data;
+      const coupons = extractCvsCoupons(woolix.data);
+      const st = String(woolix.data.status || "").toLowerCase();
+      if (coupons.length) return { coupons, woolixOrder: woolix.data };
+      if (st === "failed") {
+        throw new Error(woolix.data.error || woolix.data.message || "CVS purchase failed");
+      }
+    }
+    await sleepMs(intervalMs);
+  }
+  return { coupons: [], woolixOrder: lastOrder };
 }
 
 function cvsOrderStatusPayload(jobId, order) {
@@ -1069,13 +1097,22 @@ app.post("/api/cvs/purchase", async (req, res) => {
   try {
     deductBalance(DATA_DIR, user.id, total, `CVS coupons ($${offer} × ${qty})`);
     deducted = true;
-    const order = await placeCvsWoolixOrder(offer, qty, idem);
+    let order = await placeCvsWoolixOrder(offer, qty, idem);
     const st = String(order.status || "delivered").toLowerCase();
     if (st === "failed") {
       throw new Error(order.error || order.message || "CVS purchase failed");
     }
-    const coupons = extractCvsCoupons(order);
-    const woolixOrderId = order.order_id ? String(order.order_id) : idem;
+    let woolixOrderId = woolixCvsOrderId(order) || idem;
+    let coupons = extractCvsCoupons(order);
+    if (!coupons.length && woolixOrderId) {
+      const waited = await waitForCvsCouponsFromWoolix(woolixOrderId, { maxMs: 28_000, intervalMs: 2000 });
+      coupons = waited.coupons;
+      if (waited.woolixOrder) order = { ...order, ...waited.woolixOrder };
+      woolixOrderId = woolixCvsOrderId(order) || woolixOrderId;
+    }
+    if (!coupons.length) {
+      console.warn("CVS purchase: no coupons in Woolix response", { woolixOrderId, status: order.status });
+    }
     upsertOrder(DATA_DIR, {
       id: randomUUID(),
       logged_at: new Date().toISOString(),
@@ -1101,6 +1138,7 @@ app.post("/api/cvs/purchase", async (req, res) => {
       status: order.status,
       order_id: woolixOrderId,
       coupons,
+      pending_coupons: !coupons.length,
       total,
       unit_price: unit,
       balance: fresh?.balance ?? 0,

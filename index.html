@@ -405,12 +405,13 @@ function openOrderHistory(){
           const st=o.status;
           const cls=st==="confirmed"?"ok":st==="failed"?"bad":"wait";
           const when=o.logged_at?new Date(o.logged_at).toLocaleString():"";
+          const isCvs=o.brand==="cvs"||String(o.brand_name||"").toLowerCase()==="cvs"||String(o.items_summary||"").toLowerCase().includes("cvs");
           return `<button type="button" class="orderhist-row" data-job="${esc(o.job_id||"")}">
             <span class="orderhist-when">${esc(when)}</span>
             <strong>${esc(o.brand_name||o.brand||"Order")}</strong>
             <span class="orderhist-meta">${esc(o.store_name||"")} · ${esc(orderStatusLabel(st))}${o.customer_total?` · ${esc(o.customer_total)}`:""}</span>
             <span class="badge ${cls}">${esc(st==="queued"?"preparing":st)}</span>
-            ${o.job_id?`<span class="orderhist-meta" style="margin-top:6px">Tap for details &amp; confirmation</span>`:""}
+            ${o.job_id?`<span class="orderhist-meta" style="margin-top:6px">${isCvs?"Tap to view ExtraCare coupons &amp; barcode":"Tap for details &amp; confirmation"}</span>`:""}
           </button>`;
         }).join("");
         box.querySelectorAll(".orderhist-row").forEach(btn=>{
@@ -1061,9 +1062,11 @@ function cvsOfferCardHtml(o,ix){
     </div>
   </div>`;
 }
-function renderCvsOffers(data){
+function renderCvsOffers(data,opts={}){
   const box=$("#cvsbox");
   if(!box)return;
+  const keepResult=!!opts.keepResult;
+  const savedResult=keepResult?$("#cvsresult")?.outerHTML:null;
   const all=Array.isArray(data?.offers)?data.offers:[];
   if(!all.length){box.innerHTML=`<p class="empty">No CVS coupons in stock right now. Try again later.</p>`;return;}
   const instock=all.filter(o=>!isCvsSoldOut(o)).sort((a,b)=>(Number(a.offer)||0)-(Number(b.offer)||0));
@@ -1080,7 +1083,7 @@ function renderCvsOffers(data){
     ${balNote}
     <div class="cvs-offers">${cards}</div>
     ${soldBlock}
-    <div id="cvsresult" class="cvs-result hidden"></div>`;
+    ${savedResult||`<div id="cvsresult" class="cvs-result hidden"></div>`}`;
   $("#cvssignin")?.addEventListener("click",()=>{closeSheet();openAuth("login");});
   box.querySelectorAll("[data-cvs-buy]").forEach(btn=>{
     btn.onclick=()=>{
@@ -1099,28 +1102,49 @@ function openCvsCoupons(){
     .then(({ok,d})=>{if(!ok)throw new Error(d.error||"Could not load offers");renderCvsOffers(d);})
     .catch(e=>{const box=$("#cvsbox");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
 }
+function showCvsDeliveryResult(d){
+  const res=$("#cvsresult");
+  if(!res)return;
+  res.classList.remove("hidden");
+  const coupons=d.coupons||[];
+  if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
+  if(!coupons.length){
+    res.innerHTML=`<p class="payhint warn">Payment went through but coupons are still loading…</p>
+      <button type="button" class="btn ghost" id="cvsreload" style="margin-top:8px">Check again</button>`;
+    const oid=d.order_id||"";
+    $("#cvsreload")?.addEventListener("click",()=>{
+      if(!oid){toast("No order ID — open Track order",1);return;}
+      res.innerHTML=`<p class="payhint">Loading your coupons…</p>`;
+      fetchOrderStatus(oid).then(x=>{
+        const list=x.cvs_coupons||[];
+        if(!list.length)throw new Error("Not ready yet — wait 30s and tap Check again");
+        showCvsDeliveryResult({...d,coupons:list});
+      }).catch(er=>{res.innerHTML=`<p class="payhint warn">${esc(er.message)}</p>
+        <button type="button" class="btn ghost" id="cvsreload" style="margin-top:8px">Check again</button>`;
+        $("#cvsreload")?.onclick=()=>showCvsDeliveryResult(d);});
+    });
+    return;
+  }
+  res.innerHTML=`
+    <p class="payhint good" style="margin:0 0 10px">Delivered · charged ${money(d.total)}</p>
+    <p class="payhint" style="margin:0 0 8px;font-size:12px">Saved to <strong>Track order</strong> · order <code>${esc(d.order_id||"")}</code></p>
+    ${cvsCouponsHtml(coupons)}`;
+  bindCvsCopyButtons(res);
+  res.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
 function purchaseCvsOffer(offerValue,qty){
   if(!S.user){toast("Sign in to buy coupons",1);closeSheet();openAuth("login");return;}
   const res=$("#cvsresult");
-  if(res){res.classList.remove("hidden");res.innerHTML=`<p class="payhint">Processing ${qty} coupon(s)…</p>`;}
+  if(res){res.classList.remove("hidden");res.innerHTML=`<p class="payhint">Processing ${qty} coupon(s)… this can take up to 90 seconds.</p>`;}
   fetch("/api/cvs/purchase",{
     method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({offer:offerValue,qty}),
   }).then(r=>r.json().then(d=>({ok:r.ok,d})))
     .then(({ok,d})=>{
       if(!ok)throw new Error(d.error||"Purchase failed");
-      if(!res)return;
-      const coupons=d.coupons||[];
-      if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
-      res.innerHTML=`
-        <p class="payhint good" style="margin:0 0 10px">Delivered · charged ${money(d.total)}</p>
-        ${coupons.length?`<p class="payhint" style="margin:0 0 8px;font-size:12px">Tap a code to copy · saved to <strong>Track order</strong></p>`:""}
-        ${cvsCouponsHtml(coupons)}
-        ${!coupons.length?`<p class="payhint warn">Order placed — codes not in response. Open <strong>Track order</strong> or contact support.</p>`:""}`;
-      bindCvsCopyButtons(res);
-      bindCvsCopyButtons(res);
-      toast("Coupons ready");
-      fetch("/api/cvs/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderCvsOffers(dd)).catch(()=>{});
+      showCvsDeliveryResult(d);
+      toast(d.coupons?.length?"Coupons ready":"Order placed");
+      fetch("/api/cvs/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderCvsOffers(dd,{keepResult:true})).catch(()=>{});
     })
     .catch(e=>{
       if(res)res.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;
