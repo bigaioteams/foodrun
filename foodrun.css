@@ -153,6 +153,44 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
   .btn.zip-submit { width: 100%; min-width: 0; }
   #s-zip { min-height: auto; padding: 24px 0 32px; }
 }
+.cvs-promo {
+  display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 16px;
+  padding: 12px 14px; text-align: left;
+  background: linear-gradient(135deg, rgba(204, 0, 0, 0.12), rgba(204, 0, 0, 0.04));
+  border: 1px solid rgba(204, 0, 0, 0.35); border-radius: 14px;
+  color: var(--text); cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s, background 0.15s;
+}
+.cvs-promo:hover {
+  border-color: rgba(204, 0, 0, 0.55);
+  transform: translateY(-1px);
+  background: linear-gradient(135deg, rgba(204, 0, 0, 0.16), rgba(204, 0, 0, 0.06));
+}
+.cvs-promo-logo {
+  flex-shrink: 0; width: 44px; height: 44px; border-radius: 12px;
+  display: grid; place-items: center; background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.08); overflow: hidden;
+}
+.cvs-promo-logo img { width: 32px; height: 32px; object-fit: contain; }
+.cvs-promo-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cvs-promo-text strong { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; color: #ff6b6b; }
+.cvs-promo-sub { font-size: 12px; color: var(--muted); font-weight: 500; line-height: 1.35; }
+.cvs-promo-go { font-size: 18px; color: var(--muted); font-weight: 700; flex-shrink: 0; }
+.cvs-offers { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; max-height: min(70vh, 520px); overflow: auto; }
+.cvs-offer {
+  display: grid; grid-template-columns: 1fr auto; gap: 10px 12px; align-items: center;
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+}
+.cvs-offer h4 { margin: 0; font-size: 15px; font-weight: 700; }
+.cvs-offer .cvs-meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.cvs-offer .cvs-buy { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.cvs-offer input[type="number"] {
+  width: 3.2rem; padding: 8px 6px; text-align: center; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg-soft); font-weight: 700;
+}
+.cvs-result { margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-soft); font-size: 13px; }
+.cvs-code { font-family: ui-monospace, monospace; font-weight: 700; letter-spacing: 0.04em; }
+
 .hero-meta {
   margin: 14px 0 0; font-size: 12px; color: var(--muted); font-weight: 500;
 }
