@@ -206,6 +206,12 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
   .sheet.sheet-cvs { width: min(520px, 100%); }
 }
 .cvs-result { margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-soft); font-size: 13px; }
+.cvs-copyall-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0 12px;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-soft);
+}
+.cvs-copyall-btn { padding: 10px 16px !important; font-size: 13px !important; border-radius: 10px !important; }
+.cvs-copyall-hint { margin: 0 !important; font-size: 11px !important; flex: 1; min-width: 10rem; }
 .cvs-codes { display: grid; gap: 12px; margin-top: 4px; }
 .cvs-deliverable {
   padding: 14px 14px 12px; border-radius: 14px; border: 1px solid rgba(204, 0, 0, 0.28);

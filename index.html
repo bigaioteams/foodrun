@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251231a">
+<link rel="stylesheet" href="foodrun.css?v=20251231b">
 </head>
 <body>
 
@@ -331,7 +331,7 @@ function cvsOrderDetailHtml(order,coupons){
       <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.woolix_cvs_order_id||o.job_id||"")}</code></span></div>
     </div>
     <p class="payhint" style="margin:12px 0 8px;font-size:12px">Use ExtraCare # or phone at CVS · open barcode image at checkout. Saved under <strong>Track order</strong>.</p>
-    ${coupons.length?cvsCouponsHtml(coupons,o.cvs_label):`<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>`}`;
+    ${coupons.length?cvsCouponsBlock(coupons,o.cvs_label):`<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>`}`;
 }
 function openCustomerOrderDetail(jobId){
   sheet(`<h3>Order details</h3><p class="sub">Job <code>${esc(jobId)}</code></p><div id="orddet">Loading…</div>`,
@@ -341,8 +341,9 @@ function openCustomerOrderDetail(jobId){
       const ord=$("#orddet");
       if(!ord)return;
       if(d.cvs||d.order?.brand==="cvs"){
-        ord.innerHTML=cvsOrderDetailHtml(d.order||{},d.cvs_coupons||[]);
-        bindCvsCopyButtons(ord);
+        const coupons=d.cvs_coupons||[];
+        ord.innerHTML=cvsOrderDetailHtml(d.order||{},coupons);
+        bindCvsCouponActions(ord,coupons,d.order?.cvs_label);
         return;
       }
       ord.innerHTML=orderDetailPanelHtml(d);
@@ -1001,6 +1002,47 @@ function cvsCouponTitle(c,fallback){
   if(c?.offer!=null)return `CVS $${c.offer} off`;
   return fallback||"CVS coupon";
 }
+function formatCvsCouponPlain(c,fallback){
+  const lines=[cvsCouponTitle(c,fallback)];
+  const ec=c.extracare_number||c.extracare||"";
+  const phone=c.phone||"";
+  const exp=c.expiration||c.expiration_date||"";
+  const barcode=c.barcode_url||"";
+  if(ec)lines.push(`ExtraCare #: ${ec}`);
+  if(phone)lines.push(`Phone: ${phone}`);
+  if(exp)lines.push(`Expires: ${exp}`);
+  if(barcode)lines.push(`Barcode: ${barcode}`);
+  return lines.join("\n");
+}
+function formatAllCvsCouponsPlain(coupons,fallback){
+  return (coupons||[]).map(c=>formatCvsCouponPlain(c,fallback)).join("\n\n");
+}
+function cvsCopyAllBar(count){
+  if(!count)return "";
+  const n=count===1?"1 coupon":"all "+count;
+  return `<div class="cvs-copyall-bar">
+    <button type="button" class="btn cvs-copyall-btn">Copy ${n} at once</button>
+    <span class="payhint cvs-copyall-hint">Same layout Woolix uses — blank line between each coupon</span>
+  </div>`;
+}
+function bindCvsCopyAll(container,coupons,fallback){
+  const btn=container?.querySelector(".cvs-copyall-btn");
+  if(!btn||!coupons?.length)return;
+  btn.onclick=()=>{
+    const text=formatAllCvsCouponsPlain(coupons,fallback);
+    navigator.clipboard?.writeText(text)
+      .then(()=>toast(coupons.length>1?`Copied ${coupons.length} coupons`:"Copied coupon"))
+      .catch(()=>toast("Could not copy",1));
+  };
+}
+function cvsCouponsBlock(coupons,fallback){
+  if(!coupons?.length)return "";
+  return `${cvsCopyAllBar(coupons.length)}${cvsCouponsHtml(coupons,fallback)}`;
+}
+function bindCvsCouponActions(container,coupons,fallback){
+  bindCvsCopyButtons(container);
+  bindCvsCopyAll(container,coupons,fallback);
+}
 function cvsDetailRow(label,value){
   if(value==null||value==="")return "";
   const v=String(value);
@@ -1118,7 +1160,7 @@ function showCvsDeliveryResult(d){
       fetchOrderStatus(oid).then(x=>{
         const list=x.cvs_coupons||[];
         if(!list.length)throw new Error("Not ready yet — wait 30s and tap Check again");
-        showCvsDeliveryResult({...d,coupons:list});
+        showCvsDeliveryResult({...d,coupons:list,total:d.total});
       }).catch(er=>{res.innerHTML=`<p class="payhint warn">${esc(er.message)}</p>
         <button type="button" class="btn ghost" id="cvsreload" style="margin-top:8px">Check again</button>`;
         $("#cvsreload")?.onclick=()=>showCvsDeliveryResult(d);});
@@ -1128,8 +1170,8 @@ function showCvsDeliveryResult(d){
   res.innerHTML=`
     <p class="payhint good" style="margin:0 0 10px">Delivered · charged ${money(d.total)}</p>
     <p class="payhint" style="margin:0 0 8px;font-size:12px">Saved to <strong>Track order</strong> · order <code>${esc(d.order_id||"")}</code></p>
-    ${cvsCouponsHtml(coupons)}`;
-  bindCvsCopyButtons(res);
+    ${cvsCouponsBlock(coupons)}`;
+  bindCvsCouponActions(res,coupons);
   res.scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function purchaseCvsOffer(offerValue,qty){
