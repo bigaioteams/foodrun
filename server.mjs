@@ -14,6 +14,13 @@ import {
   getSyncMeta,
 } from "./lib/brand-sync.mjs";
 import { configureWoolixOfflinePaths, isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
+import {
+  assertFoodBrandOrderable,
+  assertWoolixPayloadOrderable,
+  FOOD_BRAND_OFFLINE_MESSAGE,
+  proxyPathBrandSlug,
+  woolixPayloadBrand,
+} from "./lib/food-brand-guard.mjs";
 import { normalizeWoolixStatus } from "./lib/woolix-status.mjs";
 import {
   customerPriceForOffer,
@@ -411,6 +418,7 @@ function requireSessionUser(req, res) {
 
 async function placeWoolixOrder(payload) {
   if (!API_KEY) throw new Error("FOODRUN_API_KEY is not set on the server.");
+  assertWoolixPayloadOrderable(payload);
   const upstream = await fetch(`${API_BASE}/food/api/v1/orders`, {
     method: "POST",
     headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
@@ -671,6 +679,20 @@ app.use("/api/proxy", async (req, res) => {
     return;
   }
   const sub = req.url.startsWith("/") ? req.url : "/" + req.url;
+  const pathOnly = sub.split("?")[0];
+  if (req.method === "POST" && /\/food\/api\/v1\/orders\/?$/i.test(pathOnly)) {
+    const brand = woolixPayloadBrand(req.body);
+    if (brand && isWoolixOfflineSlug(brand)) {
+      res.status(503).json({ error: FOOD_BRAND_OFFLINE_MESSAGE, code: "BRAND_OFFLINE" });
+      return;
+    }
+  } else {
+    const proxyBrand = proxyPathBrandSlug(sub);
+    if (proxyBrand && proxyBrand !== "food" && isWoolixOfflineSlug(proxyBrand)) {
+      res.status(503).json({ error: FOOD_BRAND_OFFLINE_MESSAGE, code: "BRAND_OFFLINE" });
+      return;
+    }
+  }
   const url = API_BASE + sub;
   const headers = { Accept: "application/json", Authorization: `Bearer ${API_KEY}` };
   if (req.headers["content-type"]) headers["Content-Type"] = req.headers["content-type"];
@@ -833,6 +855,12 @@ app.post("/api/payments/nowpayments/checkout", async (req, res) => {
   const woolixPayload = body.woolix_payload;
   if (!woolixPayload || typeof woolixPayload !== "object") {
     res.status(400).json({ error: "woolix_payload required" });
+    return;
+  }
+  try {
+    assertWoolixPayloadOrderable(woolixPayload);
+  } catch (e) {
+    res.status(e.status || 503).json({ error: e.message, code: e.code || "BRAND_OFFLINE" });
     return;
   }
   const user = sessionUser(req);
@@ -1363,6 +1391,13 @@ app.post("/api/orders/pay-balance", async (req, res) => {
   const woolixPayload = body.woolix_payload;
   if (!woolixPayload || typeof woolixPayload !== "object") {
     res.status(400).json({ error: "woolix_payload required" });
+    return;
+  }
+  try {
+    assertWoolixPayloadOrderable(woolixPayload);
+    if (body.brand) assertFoodBrandOrderable(body.brand);
+  } catch (e) {
+    res.status(e.status || 503).json({ error: e.message, code: e.code || "BRAND_OFFLINE" });
     return;
   }
   const total = Number(body.price_amount);

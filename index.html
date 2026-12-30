@@ -1542,6 +1542,7 @@ function applyMenu(d){
   renderCats();renderItems();
 }
 function openShop(st){
+  if(S.brand?.orderingPaused){toast("This chain can't be ordered right now.",1);setStep(2);renderBrands();return}
   S.store=st;S.menu=null;S.cat="all";S.menuQuery="";S.menuShow=MENU_CHUNK;S.cart=S.cart&&S.cart.length?S.cart:[];
   const _ms=$("#menusearch");if(_ms)_ms.value="";syncMenuSearchChrome();
   S.feeQuote=null;
