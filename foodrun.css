@@ -59,7 +59,13 @@ header {
   max-width: var(--max); margin: 0 auto; padding: 14px 22px;
   display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
 }
-.logo { display: flex; align-items: center; gap: 11px; font-weight: 800; font-size: 1.125rem; letter-spacing: -0.03em; }
+button.logo {
+  display: flex; align-items: center; gap: 11px; font-weight: 800; font-size: 1.125rem; letter-spacing: -0.03em;
+  border: none; background: transparent; color: inherit; font-family: inherit; padding: 4px 0; margin: 0;
+  cursor: pointer; text-align: left;
+}
+button.logo:hover .lic { filter: brightness(1.06); }
+button.logo:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 10px; }
 .logo .lic {
   width: 36px; height: 36px; border-radius: 11px; background: var(--accent);
   display: grid; place-items: center; color: #fff;
@@ -80,6 +86,9 @@ header {
   background: var(--surface); border: 1px solid var(--line);
 }
 .st.on { color: var(--text); }
+.st.done { cursor: pointer; }
+.st.done:hover { color: var(--text); }
+.st.done:hover i { border-color: var(--accent-muted); background: var(--accent-muted); }
 .st.on i { background: var(--accent); border-color: transparent; color: #fff; font-weight: 800; }
 .sconn { width: 14px; height: 1px; background: var(--line-strong); margin: 0 6px; }
 .sconn.on { background: var(--accent); }

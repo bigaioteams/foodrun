@@ -6,16 +6,16 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251231b">
+<link rel="stylesheet" href="foodrun.css?v=20251231c">
 </head>
 <body>
 
 <header>
   <div class="hwrap">
-    <div class="logo">
+    <button type="button" class="logo" id="homelogo" aria-label="FoodRun home">
       <span class="lic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></span>
       Food<span class="logo-accent">Run</span>
-    </div>
+    </button>
     <nav class="steps" id="steps" aria-label="progress">
       <span class="st on" data-s="1"><i>1</i>ZIP</span><span class="sconn on" data-s="1"></span>
       <span class="st" data-s="2"><i>2</i>Restaurant</span><span class="sconn" data-s="2"></span>
@@ -496,16 +496,69 @@ function openAuth(mode){
     });
   });
 }
-$("#authbtn").onclick=()=>{
-  if(S.user){
-    fetch("/api/auth/logout",{method:"POST",credentials:"same-origin"}).then(()=>{
-      S.user=null;S.payMethod="crypto";syncAuthUI();toast("Signed out");
-    });
-    return;
+function goHome(){
+  closeSheet();
+  clearTimeout(S.pollTimer);
+  S.pollTimer=null;
+  restoringSession=false;
+  setStep(1);
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function bindHeaderChrome(){
+  const logo=$("#homelogo");
+  if(logo&&!logo.dataset.bound){
+    logo.dataset.bound="1";
+    logo.addEventListener("click",e=>{e.preventDefault();goHome();});
   }
-  openAuth("login");
-};
-$("#ordersbtn")?.addEventListener("click",openOrderHistory);
+  const auth=$("#authbtn");
+  if(auth&&!auth.dataset.bound){
+    auth.dataset.bound="1";
+    auth.addEventListener("click",()=>{
+      if(S.user){
+        fetch("/api/auth/logout",{method:"POST",credentials:"same-origin"}).then(()=>{
+          S.user=null;S.payMethod="crypto";syncAuthUI();toast("Signed out");
+        });
+        return;
+      }
+      openAuth("login");
+    });
+  }
+  const orders=$("#ordersbtn");
+  if(orders&&!orders.dataset.bound){
+    orders.dataset.bound="1";
+    orders.addEventListener("click",()=>openOrderHistory());
+  }
+  const steps=$("#steps");
+  if(steps&&!steps.dataset.bound){
+    steps.dataset.bound="1";
+    steps.addEventListener("click",e=>{
+      const el=e.target.closest(".st");
+      if(!el||!el.classList.contains("done"))return;
+      const target=Number(el.dataset.s);
+      const cur=Number(document.body.dataset.step)||1;
+      if(!target||target>=cur)return;
+      if(target===1){goHome();return;}
+      if(target===2){
+        if(!S.zip){toast("Enter a ZIP code first",1);goHome();return;}
+        setStep(2);renderBrands();
+        return;
+      }
+      if(target===3){
+        if(!S.brand){toast("Pick a restaurant first",1);setStep(2);renderBrands();return;}
+        setStep(3);
+        if(S.stores.length)renderStores();
+        else loadStores(S.brand.slug);
+        return;
+      }
+      if(target===4){
+        if(!S.store){toast("Pick a store first",1);return;}
+        if(S.menu){setStep(4);renderCart();renderCats();renderItems();}
+        else openShop(S.store);
+      }
+    });
+  }
+}
+bindHeaderChrome();
 // customer-facing retail price for a menu item: override wins, else menu cost × (1 − discount)
 function retailOf(it){
   const o=overrides()[S.brand.slug+":"+it.product_id];
@@ -648,7 +701,9 @@ function setStep(n,opts={}){
     el.classList.toggle("on",Number(el.dataset.s)<step);
   });
   document.querySelectorAll(".steps .st").forEach(el=>{
-    el.classList.toggle("on",Number(el.dataset.s)===step);
+    const s=Number(el.dataset.s);
+    el.classList.toggle("on",s===step);
+    el.classList.toggle("done",s<step);
   });
   ["s-zip","s-brands","s-stores","s-shop","s-track"].forEach((id,i)=>{
     const sec=$("#"+id);
@@ -2068,6 +2123,7 @@ if(_np){
     if(!BRANDS.length)return loadBrands();
     if(S.user&&balancePayEnabled())S.payMethod="balance";
   }).finally(()=>{
+    bindHeaderChrome();
     syncKeyBtn();syncAuthUI();refreshPricing();
     bootRestore().catch(()=>setStep(1,{skipHistory:true,silent:true}));
   });
