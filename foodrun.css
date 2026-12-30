@@ -187,7 +187,12 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
 }
 .cvs-offer h4 { margin: 0; font-size: 13px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
 .cvs-offer .cvs-meta { font-size: 11px; color: var(--muted); margin: 0; line-height: 1.35; }
-.cvs-offer.is-soldout { opacity: 0.55; }
+.cvs-offer.is-soldout { opacity: 0.5; }
+.cvs-sold-heading {
+  margin: 16px 0 8px; font-size: 11px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--muted);
+}
+.cvs-offers-sold { opacity: 0.85; }
 .cvs-offer .cvs-buy { display: flex; gap: 6px; align-items: stretch; width: 100%; margin-top: auto; }
 .cvs-offer input[type="number"] {
   width: 2.5rem; flex-shrink: 0; padding: 7px 4px; text-align: center; border-radius: 8px;

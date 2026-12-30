@@ -13,6 +13,7 @@ import { normalizeWoolixStatus } from "./lib/woolix-status.mjs";
 import {
   customerPriceForOffer,
   extractCvsCoupons,
+  isCvsOfferSoldOut,
   mergeCvsConfig,
   normalizeCvsPurchasePatch,
   roundPrice,
@@ -938,14 +939,16 @@ app.get("/api/cvs/offers", async (_req, res) => {
   const offers = (woolix.data.offers || []).map((o) => {
     const price = customerPriceForOffer(o, cvsCfg);
     const avail = o.available != null ? Number(o.available) : null;
-    return {
+    const row = {
       offer: o.offer,
       label: o.label || `CVS $${o.offer} off`,
       price,
       available: avail,
       max_qty: o.max_qty != null ? Number(o.max_qty) : 20,
-      sold_out: avail === 0,
+      sold_out: false,
     };
+    row.sold_out = isCvsOfferSoldOut(row);
+    return row;
   });
   res.json({ ok: true, offers: sortCvsOffersForDisplay(offers) });
 });
