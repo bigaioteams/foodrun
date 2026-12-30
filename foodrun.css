@@ -205,6 +205,12 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
   .cvs-offers { grid-template-columns: 1fr; }
   .sheet.sheet-cvs { width: min(520px, 100%); }
 }
+.sheet.sheet-cvs-codes {
+  width: min(520px, 100%);
+  max-height: min(90vh, 720px);
+  overflow: auto;
+}
+.sheet-cvs-codes .sub { display: none; }
 .cvs-result { margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-soft); font-size: 13px; }
 .cvs-copyall-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0 12px;

@@ -134,6 +134,16 @@
       </div>
     </div>
     <div class="admin-panel">
+      <h3 style="margin:0 0 12px">Check CVS coupon validity</h3>
+      <p style="font-size:13px;color:var(--dim);margin:0 0 12px;line-height:1.45">
+        Woolix has no live CVS register API — we re-fetch your <code>cvs_…</code> order and compare each coupon’s expiration time.
+      </p>
+      <div class="field"><label>Order ID</label>
+        <input type="text" id="cvscheckoid" placeholder="cvs_e29cf0f4072a22cf" autocomplete="off"></div>
+      <button type="button" class="btn ghost" id="cvscheckgo">Check order</button>
+      <div id="cvscheckout" style="margin-top:14px"></div>
+    </div>
+    <div class="admin-panel">
       <h3 style="margin:0 0 12px">Payments</h3>
       <p style="margin:0 0 12px;font-size:13px;font-weight:700;color:var(--muted)">Account balance</p>
       <p style="font-size:12px;color:var(--dim);margin:-4px 0 14px">Customers sign in on the site. You add balance under the <strong>Users</strong> tab.</p>
@@ -359,8 +369,15 @@ function adminFormatCvsCouponPlain(c,title){
 function adminFormatAllCvsCouponsPlain(coupons,title){
   return (coupons||[]).map(c=>adminFormatCvsCouponPlain(c,title)).join("\n\n");
 }
-function adminCvsCouponBlock(c,title){
+function adminCvsValidityBadge(v){
+  if(!v)return "";
+  const cls=v.state==="valid"?"ok":v.state==="expired"?"fail":"";
+  const short=v.state==="valid"?"Valid":v.state==="expired"?"Expired":"Unknown";
+  return `<span class="badge ${cls}" style="margin-left:8px;vertical-align:middle">${short}</span>`;
+}
+function adminCvsCouponBlock(c,title,validity){
   const t=c.label||(c.offer!=null?`CVS $${c.offer} off`:title||"CVS coupon");
+  const v=c.validity||validity;
   const rows=[
     ["ExtraCare #",c.extracare_number],
     ["Phone",c.phone],
@@ -368,12 +385,48 @@ function adminCvsCouponBlock(c,title){
   ].filter(([,v])=>v!=null&&v!=="");
   const bar=c.barcode_url||"";
   return `<div class="admin-cvs-card" style="margin-top:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:rgba(204,0,0,0.06)">
-    <strong style="display:block;margin-bottom:8px;font-size:15px">${esc(t)}</strong>
+    <strong style="display:block;margin-bottom:8px;font-size:15px">${esc(t)}${adminCvsValidityBadge(v)}</strong>
+    ${v?.label?`<p style="font-size:12px;color:var(--dim);margin:0 0 8px">${esc(v.label)}</p>`:""}
     ${rows.map(([k,v])=>`<div style="font-size:13px;margin:6px 0"><span style="color:var(--dim);display:inline-block;min-width:6.5rem">${esc(k)}:</span> <code>${esc(String(v))}</code></div>`).join("")}
     ${bar?`<p style="font-size:11px;color:var(--dim);margin:10px 0 6px">Barcode</p>
       <a href="${esc(bar)}" target="_blank" rel="noopener"><img src="${esc(bar)}" alt="Barcode" style="max-width:100%;border-radius:8px;border:1px solid var(--line);background:#fff"></a>
       <a href="${esc(bar)}" target="_blank" rel="noopener" style="font-size:11px;word-break:break-all;display:block;margin-top:6px">${esc(bar)}</a>`:""}
   </div>`;
+}
+function showAdminCvsOrderModal(jobId,o,coupons,meta){
+  const copyLabel=coupons.length===1?"Copy 1 coupon":`Copy all ${coupons.length} at once`;
+  const oid=o.woolix_cvs_order_id||o.job_id||jobId;
+  const statusLine=meta?.status?`<p style="font-size:12px;color:var(--dim);margin:0 0 8px">Woolix status: <strong>${esc(meta.status)}</strong></p>`:"";
+  const note=meta?.note?`<p style="font-size:11px;color:var(--dim);margin:0 0 10px;line-height:1.4">${esc(meta.note)}</p>`:"";
+  const html=`<h3>CVS order</h3>
+        <p class="lede" style="margin:0 0 10px">${esc(o.items_summary||o.cvs_label||"CVS coupons")} · ${esc(o.customer_total||"")} · ${esc(o.user_email||"")}</p>
+        <p style="font-size:12px;color:var(--dim);margin:0 0 8px">Order ID: <code>${esc(oid)}</code></p>
+        ${statusLine}${note}
+        ${coupons.length?`<button type="button" class="btn" id="admcvscopyall" style="width:100%;margin-bottom:10px">${esc(copyLabel)}</button>`:""}
+        ${coupons.length?coupons.map(c=>adminCvsCouponBlock(c,o.cvs_label)).join(""):'<p style="color:var(--dim)">No coupon details on file.</p>'}
+        <button type="button" class="btn" id="admcvscheck" style="width:100%;margin-top:12px">Check validity (refresh from API)</button>
+        <button type="button" class="btn ghost" id="admrecref" style="width:100%;margin-top:8px">Reload saved order</button>`;
+  const el=document.createElement("div");
+  el.className="admin-modal-backdrop";
+  el.innerHTML=`<div class="admin-panel" style="max-width:520px;width:calc(100% - 24px);max-height:90vh;overflow:auto;margin:auto">${html}<button type="button" class="btn ghost" id="admclose" style="width:100%;margin-top:12px">Close</button></div>`;
+  el.onclick=e=>{if(e.target===el)el.remove();};
+  document.body.appendChild(el);
+  el.querySelector("#admclose")?.addEventListener("click",()=>el.remove());
+  el.querySelector("#admrecref")?.addEventListener("click",()=>{el.remove();adminOrderDetails(jobId);});
+  el.querySelector("#admcvscopyall")?.addEventListener("click",()=>{
+    const text=adminFormatAllCvsCouponsPlain(coupons,o.cvs_label);
+    void copyText(text,coupons.length>1?`Copied ${coupons.length} coupons`:"Copied coupon");
+  });
+  el.querySelector("#admcvscheck")?.addEventListener("click",async()=>{
+    const btn=el.querySelector("#admcvscheck");
+    if(btn){btn.disabled=true;btn.textContent="Checking…";}
+    try{
+      const r=await api("/api/admin/cvs/check",{method:"POST",body:JSON.stringify({order_id:oid})});
+      el.remove();
+      showAdminCvsOrderModal(jobId,o,r.coupons||[],r);
+      toast("Validity updated");
+    }catch(e){toast(e.message);if(btn){btn.disabled=false;btn.textContent="Check validity (refresh from API)";}}
+  });
 }
 async function adminOrderDetails(jobId){
   try{
@@ -382,24 +435,7 @@ async function adminOrderDetails(jobId){
     if(d.cvs){
       const o=d.order||{};
       const coupons=Array.isArray(d.cvs_coupons)?d.cvs_coupons:[];
-      const copyLabel=coupons.length===1?"Copy 1 coupon":`Copy all ${coupons.length} at once`;
-      const html=`<h3>CVS order</h3>
-        <p class="lede" style="margin:0 0 10px">${esc(o.items_summary||o.cvs_label||"CVS coupons")} · ${esc(o.customer_total||"")} · ${esc(o.user_email||"")}</p>
-        <p style="font-size:12px;color:var(--dim);margin:0 0 8px">Order ID: <code>${esc(o.woolix_cvs_order_id||o.job_id||jobId)}</code></p>
-        ${coupons.length?`<button type="button" class="btn" id="admcvscopyall" style="width:100%;margin-bottom:12px">${esc(copyLabel)}</button>`:""}
-        ${coupons.length?coupons.map(c=>adminCvsCouponBlock(c,o.cvs_label)).join(""):'<p style="color:var(--dim)">No coupon details on file.</p>'}
-        <button type="button" class="btn ghost" id="admrecref" style="width:100%;margin-top:12px">Refresh</button>`;
-      const el=document.createElement("div");
-      el.className="admin-modal-backdrop";
-      el.innerHTML=`<div class="admin-panel" style="max-width:520px;width:calc(100% - 24px);max-height:90vh;overflow:auto;margin:auto">${html}<button type="button" class="btn ghost" id="admclose" style="width:100%;margin-top:12px">Close</button></div>`;
-      el.onclick=e=>{if(e.target===el)el.remove();};
-      document.body.appendChild(el);
-      el.querySelector("#admclose")?.addEventListener("click",()=>el.remove());
-      el.querySelector("#admrecref")?.addEventListener("click",()=>{el.remove();adminOrderDetails(jobId);});
-      el.querySelector("#admcvscopyall")?.addEventListener("click",()=>{
-        const text=adminFormatAllCvsCouponsPlain(coupons,o.cvs_label);
-        void copyText(text,coupons.length>1?`Copied ${coupons.length} coupons`:"Copied coupon");
-      });
+      showAdminCvsOrderModal(jobId,o,coupons);
       await loadOrders();
       return;
     }
@@ -658,6 +694,19 @@ $("#cvsmarkup")?.addEventListener("input",()=>{
   renderCvsDenomInputs(cfgPrices);
 });
 $("#cvsrefcost").onclick=()=>loadCvsAdminCosts();
+$("#cvscheckgo").onclick=async()=>{
+  const oid=($("#cvscheckoid").value||"").trim();
+  if(!oid){toast("Enter order ID");return;}
+  const out=$("#cvscheckout");
+  out.innerHTML=`<p style="color:var(--dim);font-size:13px">Checking…</p>`;
+  try{
+    const r=await api("/api/admin/cvs/check",{method:"POST",body:JSON.stringify({order_id:oid})});
+    const list=r.coupons||[];
+    out.innerHTML=`<p style="font-size:12px;color:var(--dim);margin:0 0 10px">${esc(r.note||"")}</p>
+      <p style="margin:0 0 10px">Status: <strong>${esc(r.status||"—")}</strong> · ${list.length} coupon(s)</p>
+      ${list.length?list.map(c=>adminCvsCouponBlock(c)).join(""):`<p style="color:var(--dim)">No coupons on this order.</p>`}`;
+  }catch(e){out.innerHTML=`<p class="payhint warn" style="color:var(--bad)">${esc(e.message)}</p>`;}
+};
 $("#cvssave").onclick=async()=>{
   try{
     const prices={};

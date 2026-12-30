@@ -970,7 +970,7 @@ function sheet(html,onReady){
 function closeSheet(){
   $("#veil").classList.add("hidden");
   const sh=$("#sheet");
-  if(sh){sh.innerHTML="";sh.classList.remove("sheet-cvs");}
+  if(sh){sh.innerHTML="";sh.classList.remove("sheet-cvs","sheet-cvs-codes");}
 }
 $("#veil").addEventListener("click",e=>{if(e.target.id==="veil")closeSheet()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#veil").classList.contains("hidden"))closeSheet()});
@@ -1162,27 +1162,72 @@ function openCvsCoupons(){
     .then(({ok,d})=>{if(!ok)throw new Error(d.error||"Could not load offers");renderCvsOffers(d);})
     .catch(e=>{const box=$("#cvsbox");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
 }
+function bindCvsReloadPending(d,root){
+  const oid=d.order_id||"";
+  const btn=(root||document).querySelector("#cvsreload");
+  if(!btn)return;
+  btn.onclick=()=>{
+    if(!oid){toast("No order ID — open Track order",1);return;}
+    const msg=(root||document).querySelector(".cvs-pending-msg");
+    if(msg){msg.className="payhint";msg.textContent="Loading your coupons…";}
+    fetchOrderStatus(oid).then(x=>{
+      const list=x.cvs_coupons||[];
+      if(!list.length)throw new Error("Not ready yet — wait 30s and tap Check again");
+      renderCvsCodesOnlySheet({...d,coupons:list,total:d.total});
+    }).catch(er=>{renderCvsCodesOnlySheet(d,{error:er.message});});
+  };
+}
+function renderCvsCodesOnlySheet(d,opts={}){
+  const coupons=d.coupons||[];
+  if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
+  let body;
+  if(!coupons.length){
+    const pendingMsg=opts.error
+      ?`<p class="payhint warn cvs-pending-msg">${esc(opts.error)}</p>`
+      :`<p class="payhint good cvs-pending-msg">Paid · coupons are loading…</p>`;
+    body=`<h3>Your CVS coupons</h3>
+      <div class="cvs-codes-sheet">
+        ${pendingMsg}
+        <p class="payhint" style="font-size:12px;margin:0 0 10px">Order <code>${esc(d.order_id||"")}</code></p>
+        <button type="button" class="btn ghost" id="cvsreload">Check again</button>
+        <div class="btnrow" style="margin-top:14px">
+          <button type="button" class="btn" id="cvsdone">Done</button>
+        </div>
+      </div>`;
+  }else{
+    body=`<h3>Your CVS coupons</h3>
+      <div class="cvs-codes-sheet">
+        <p class="payhint good" style="margin:0 0 8px">Charged ${money(d.total)} · use before expiry at CVS</p>
+        <p class="payhint" style="margin:0 0 12px;font-size:12px">Saved under <strong>Track order</strong> · <code>${esc(d.order_id||"")}</code></p>
+        ${cvsCouponsBlock(coupons)}
+        <div class="btnrow" style="margin-top:14px">
+          <button type="button" class="btn" id="cvsdone">Done</button>
+          <button type="button" class="btn ghost" id="cvsanother">Buy more coupons</button>
+        </div>
+      </div>`;
+  }
+  sheet(body,()=>{
+    const root=$("#sheet");
+    root?.classList.add("sheet-cvs","sheet-cvs-codes");
+    if(coupons.length)bindCvsCouponActions(root,coupons);
+    else bindCvsReloadPending(d,root);
+    root?.querySelector("#cvsdone")?.addEventListener("click",closeSheet);
+    root?.querySelector("#cvsanother")?.addEventListener("click",openCvsCoupons);
+  });
+}
 function showCvsDeliveryResult(d){
+  if($("#sheet")?.classList.contains("sheet-cvs")||!$("#cvsresult")){
+    renderCvsCodesOnlySheet(d);
+    return;
+  }
   const res=$("#cvsresult");
-  if(!res)return;
   res.classList.remove("hidden");
   const coupons=d.coupons||[];
   if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
   if(!coupons.length){
     res.innerHTML=`<p class="payhint warn">Payment went through but coupons are still loading…</p>
       <button type="button" class="btn ghost" id="cvsreload" style="margin-top:8px">Check again</button>`;
-    const oid=d.order_id||"";
-    $("#cvsreload")?.addEventListener("click",()=>{
-      if(!oid){toast("No order ID — open Track order",1);return;}
-      res.innerHTML=`<p class="payhint">Loading your coupons…</p>`;
-      fetchOrderStatus(oid).then(x=>{
-        const list=x.cvs_coupons||[];
-        if(!list.length)throw new Error("Not ready yet — wait 30s and tap Check again");
-        showCvsDeliveryResult({...d,coupons:list,total:d.total});
-      }).catch(er=>{res.innerHTML=`<p class="payhint warn">${esc(er.message)}</p>
-        <button type="button" class="btn ghost" id="cvsreload" style="margin-top:8px">Check again</button>`;
-        const btnR=$("#cvsreload");if(btnR)btnR.onclick=()=>showCvsDeliveryResult(d);});
-    });
+    bindCvsReloadPending(d,res.parentElement||document);
     return;
   }
   res.innerHTML=`
@@ -1194,20 +1239,23 @@ function showCvsDeliveryResult(d){
 }
 function purchaseCvsOffer(offerValue,qty){
   if(!S.user){toast("Sign in to buy coupons",1);closeSheet();openAuth("login");return;}
-  const res=$("#cvsresult");
-  if(res){res.classList.remove("hidden");res.innerHTML=`<p class="payhint">Processing ${qty} coupon(s)… this can take up to 90 seconds.</p>`;}
+  const box=$("#cvsbox");
+  if(box){box.innerHTML=`<p class="payhint" style="margin:20px 0">Processing ${qty} coupon(s)… allow up to 90 seconds.</p>`;}
   fetch("/api/cvs/purchase",{
     method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({offer:offerValue,qty}),
   }).then(r=>r.json().then(d=>({ok:r.ok,d})))
     .then(({ok,d})=>{
       if(!ok)throw new Error(d.error||"Purchase failed");
-      showCvsDeliveryResult(d);
+      renderCvsCodesOnlySheet(d);
       toast(d.coupons?.length?"Coupons ready":"Order placed");
-      fetch("/api/cvs/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderCvsOffers(dd,{keepResult:true})).catch(()=>{});
     })
     .catch(e=>{
-      if(res)res.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;
+      if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>
+        <button type="button" class="btn ghost" id="cvsretryoffers" style="margin-top:10px">Back to offers</button>`;
+      $("#cvsretryoffers")?.addEventListener("click",()=>{
+        fetch("/api/cvs/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderCvsOffers(dd)).catch(()=>{});
+      });
       toast(e.message,1);
     });
 }

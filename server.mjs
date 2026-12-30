@@ -21,6 +21,7 @@ import {
   roundPrice,
   sortCvsOffersForDisplay,
 } from "./lib/cvs-pricing.mjs";
+import { enrichCouponsWithValidity } from "./lib/cvs-expiry.mjs";
 import {
   cryptoRefundSnapshot,
   finalizeCheckout,
@@ -1618,6 +1619,49 @@ app.get("/api/admin/cvs/offers", async (req, res) => {
     };
   }
   res.json({ ok: true, byOffer });
+});
+
+/** Re-read Woolix CVS order and estimate validity from expiration (no register check API). */
+app.post("/api/admin/cvs/check", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const orderId = String(req.body?.order_id || req.body?.job_id || "").trim();
+  if (!orderId) {
+    res.status(400).json({ error: "order_id required (e.g. cvs_…)" });
+    return;
+  }
+  const woolix = await fetchCvsWoolixOrderById(orderId);
+  if (!woolix.ok) {
+    res.status(woolix.status === 404 ? 404 : 502).json({
+      error: woolix.error || "Could not load CVS order from Woolix",
+    });
+    return;
+  }
+  const data = woolix.data || {};
+  const coupons = enrichCouponsWithValidity(extractCvsCoupons(data));
+  const logged = readOrders().find(
+    (o) =>
+      String(o.job_id) === orderId || String(o.woolix_cvs_order_id || "") === orderId
+  );
+  if (logged && coupons.length) {
+    upsertOrder(DATA_DIR, {
+      ...logged,
+      cvs_coupons: coupons.map(({ validity: _v, ...c }) => c),
+      woolix_cvs_order_id: woolixCvsOrderId(data) || orderId,
+    });
+  }
+  res.json({
+    ok: true,
+    order_id: woolixCvsOrderId(data) || orderId,
+    status: data.status || null,
+    requested: data.requested ?? null,
+    delivered: data.delivered ?? null,
+    coupons,
+    note:
+      "Woolix does not offer a live CVS register validation API. Status is based on Woolix order data and coupon expiration time.",
+  });
 });
 
 app.get("/api/admin/config", (req, res) => {
