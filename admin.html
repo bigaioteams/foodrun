@@ -118,6 +118,18 @@
       </p>
     </div>
     <div class="admin-panel">
+      <h3 style="margin:0 0 12px">CVS coupon retail pricing</h3>
+      <p style="font-size:13px;color:var(--dim);margin:0 0 12px;line-height:1.45">
+        Customers pay these <strong>USD</strong> prices from account balance. Woolix API cost stays on your key — you keep the difference.
+      </p>
+      <div class="field"><label>Markup % on Woolix cost</label>
+        <input type="number" id="cvsmarkup" min="0" max="500" step="1" placeholder="0"></div>
+      <p style="font-size:12px;color:var(--dim);margin:-4px 0 10px">Used when a fixed price below is blank (e.g. 50 = charge 1.5× Woolix cost).</p>
+      <div class="field"><label>Fixed customer price per coupon face value ($ off)</label></div>
+      <div id="cvsdenomgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-bottom:12px"></div>
+      <button type="button" class="btn" id="cvssave">Save CVS pricing</button>
+    </div>
+    <div class="admin-panel">
       <h3 style="margin:0 0 12px">Payments</h3>
       <p style="margin:0 0 12px;font-size:13px;font-weight:700;color:var(--muted)">Account balance</p>
       <p style="font-size:12px;color:var(--dim);margin:-4px 0 14px">Customers sign in on the site. You add balance under the <strong>Users</strong> tab.</p>
@@ -498,6 +510,30 @@ async function loadOrders(){
 $("#reford").onclick=loadOrders;
 $("#filt").onchange=loadOrders;
 
+const CVS_DENOMS=[2,3,4,5,6,7,8,9,10,12,15];
+function renderCvsDenomInputs(prices){
+  $("#cvsdenomgrid").innerHTML=CVS_DENOMS.map(d=>`
+    <label style="font-size:12px;display:block">
+      <span style="color:var(--dim);display:block;margin-bottom:4px">$${d} off coupon</span>
+      <input type="number" min="0" step="0.01" data-cvs-denom="${d}" placeholder="auto" value="${prices&&prices[d]!=null?prices[d]:""}" style="width:100%">
+    </label>`).join("");
+}
+$("#cvssave").onclick=async()=>{
+  try{
+    const prices={};
+    document.querySelectorAll("[data-cvs-denom]").forEach(inp=>{
+      const raw=inp.value.trim();
+      if(!raw)return;
+      const n=Number(raw);
+      if(!Number.isFinite(n)||n<0)throw new Error("Invalid price for $"+inp.dataset.cvsDenom+" off");
+      prices[inp.dataset.cvsDenom]=n;
+    });
+    const markup=Number($("#cvsmarkup").value);
+    if(!Number.isFinite(markup)||markup<0||markup>500)throw new Error("Markup must be 0–500");
+    await api("/api/admin/config",{method:"PUT",body:JSON.stringify({cvs:{markupPercent:markup,prices}})});
+    toast("CVS pricing saved");
+  }catch(e){toast(e.message)}
+};
 $("#ssave").onclick=async()=>{
   try{
     const d=Number($("#sdisc").value);
@@ -526,6 +562,9 @@ async function boot(){
   try{
     const cfg=await api("/api/admin/config");
     $("#sdisc").value=cfg.discount??50;
+    const cvs=cfg.cvs||{};
+    $("#cvsmarkup").value=cvs.markupPercent??0;
+    renderCvsDenomInputs(cvs.prices||{});
     const p=cfg.payments||{};
     $("#pcryptomode").value=p.crypto?.mode||"nowpayments";
     $("#ppaycur").value=p.crypto?.payCurrency||"";

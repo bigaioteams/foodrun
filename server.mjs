@@ -11,6 +11,13 @@ import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-
 import { isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
 import { normalizeWoolixStatus } from "./lib/woolix-status.mjs";
 import {
+  customerPriceForOffer,
+  extractCvsCoupons,
+  mergeCvsConfig,
+  normalizeCvsPurchasePatch,
+  roundPrice,
+} from "./lib/cvs-pricing.mjs";
+import {
   cryptoRefundSnapshot,
   finalizeCheckout,
   findPending,
@@ -187,6 +194,7 @@ function defaultStoreConfig() {
     overrides: {},
     brands: [],
     payments: defaultPayments(),
+    cvs: { markupPercent: 0, prices: {} },
     config_updated_at: null,
   };
 }
@@ -219,6 +227,7 @@ function readStoreConfig() {
   try {
     const c = JSON.parse(fs.readFileSync(STORE_CONFIG_FILE, "utf8"));
     c.payments = mergePayments(c.payments);
+    c.cvs = mergeCvsConfig(c.cvs);
     return c;
   } catch {
     return { payments: defaultPayments() };
@@ -232,7 +241,15 @@ function writeStoreConfig(patch) {
   }
   const next = { ...cur, ...body };
   if (patch?.payments) next.payments = mergePayments({ ...cur.payments, ...patch.payments });
-  if (patch?.discount != null) next.config_updated_at = new Date().toISOString();
+  if (patch?.cvs) {
+    const prev = mergeCvsConfig(cur.cvs);
+    const incoming = normalizeCvsPurchasePatch(patch.cvs) || prev;
+    next.cvs = {
+      markupPercent: incoming.markupPercent,
+      prices: { ...prev.prices, ...incoming.prices },
+    };
+  } else if (cur.cvs) next.cvs = mergeCvsConfig(cur.cvs);
+  if (patch?.discount != null || patch?.cvs) next.config_updated_at = new Date().toISOString();
   else if (body.discount == null && cur.discount != null) next.discount = cur.discount;
   if (!body.customer_accounts && cur.customer_accounts) next.customer_accounts = cur.customer_accounts;
   delete next.key;
@@ -400,6 +417,49 @@ function canAccessOrderJob(req, res, jobId) {
   if (order || pending) return { ok: true, guest: true, order: order || null };
   res.status(404).json({ error: "Order not found. Use Track order with your job ID." });
   return { ok: false };
+}
+
+async function fetchCvsOffersUpstream() {
+  if (!API_KEY) return { ok: false, error: "FOODRUN_API_KEY is not set on the server." };
+  try {
+    const upstream = await fetch(`${API_BASE}/cvs/api/v1/offers`, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}` },
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return {
+        ok: false,
+        status: upstream.status,
+        error: data.error || data.message || `Woolix HTTP ${upstream.status}`,
+        data,
+      };
+    }
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: e.message || "Could not reach Woolix." };
+  }
+}
+
+async function placeCvsWoolixOrder(offer, qty, idempotencyKey) {
+  const headers = {
+    Accept: "application/json",
+    Authorization: `Bearer ${API_KEY}`,
+    "Content-Type": "application/json",
+  };
+  if (idempotencyKey) headers["Idempotency-Key"] = String(idempotencyKey).slice(0, 64);
+  const upstream = await fetch(`${API_BASE}/cvs/api/v1/orders`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ offer, qty, submit: true }),
+  });
+  const data = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) {
+    const err = new Error(data.error || data.message || `Woolix CVS HTTP ${upstream.status}`);
+    err.code = data.code || data.error;
+    err.status = upstream.status;
+    throw err;
+  }
+  return data;
 }
 
 async function fetchWoolixOrder(jobId) {
@@ -867,6 +927,115 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
   }
 });
 
+app.get("/api/cvs/offers", async (_req, res) => {
+  const woolix = await fetchCvsOffersUpstream();
+  if (!woolix.ok) {
+    res.status(woolix.status === 503 ? 503 : 502).json({ error: woolix.error || "Could not load CVS offers" });
+    return;
+  }
+  const cvsCfg = mergeCvsConfig(readStoreConfig().cvs);
+  const offers = (woolix.data.offers || []).map((o) => {
+    const price = customerPriceForOffer(o, cvsCfg);
+    const avail = o.available != null ? Number(o.available) : null;
+    return {
+      offer: o.offer,
+      label: o.label || `CVS $${o.offer} off`,
+      price,
+      available: avail,
+      max_qty: o.max_qty != null ? Number(o.max_qty) : 20,
+      sold_out: avail === 0,
+    };
+  });
+  res.json({ ok: true, offers });
+});
+
+app.post("/api/cvs/purchase", async (req, res) => {
+  const cfg = readStoreConfig();
+  const balCfg = mergePayments(cfg.payments).balance;
+  if (balCfg.enabled === false) {
+    res.status(400).json({ error: "Pay with balance is not enabled." });
+    return;
+  }
+  const user = requireSessionUser(req, res);
+  if (!user) return;
+  const body = req.body || {};
+  const offer = Number(body.offer);
+  const qty = Math.max(1, Math.min(20, Math.floor(Number(body.qty) || 1)));
+  if (!Number.isFinite(offer) || offer <= 0) {
+    res.status(400).json({ error: "Invalid coupon offer." });
+    return;
+  }
+  const woolix = await fetchCvsOffersUpstream();
+  if (!woolix.ok) {
+    res.status(502).json({ error: woolix.error || "Could not verify offer" });
+    return;
+  }
+  const row = (woolix.data.offers || []).find((o) => Number(o.offer) === offer);
+  if (!row) {
+    res.status(404).json({ error: "That coupon is not available." });
+    return;
+  }
+  if (row.available === 0) {
+    res.status(409).json({ error: "Sold out." });
+    return;
+  }
+  const cvsCfg = mergeCvsConfig(cfg.cvs);
+  const unit = customerPriceForOffer(row, cvsCfg);
+  const total = roundPrice(unit * qty);
+  if (total <= 0) {
+    res.status(400).json({ error: "Invalid customer price — check CVS pricing in admin." });
+    return;
+  }
+  let deducted = false;
+  const idem = randomUUID();
+  try {
+    deductBalance(DATA_DIR, user.id, total, `CVS coupons ($${offer} × ${qty})`);
+    deducted = true;
+    const order = await placeCvsWoolixOrder(offer, qty, idem);
+    const st = String(order.status || "delivered").toLowerCase();
+    if (st === "failed") {
+      throw new Error(order.error || order.message || "CVS purchase failed");
+    }
+    const coupons = extractCvsCoupons(order);
+    upsertOrder(DATA_DIR, {
+      id: randomUUID(),
+      logged_at: new Date().toISOString(),
+      job_id: order.id ? String(order.id) : idem,
+      status: st === "partial" ? "queued" : "confirmed",
+      brand: "cvs",
+      brand_name: "CVS",
+      store_name: "Coupons",
+      items_summary: `CVS $${offer} off × ${qty}`,
+      payment_method: "balance",
+      balance_charged: total,
+      customer_total: moneyUsd(total),
+      user_id: user.id,
+      user_email: user.email,
+    });
+    syncUsersToStoreConfig();
+    const fresh = publicUser(findUserById(DATA_DIR, user.id));
+    res.json({
+      ok: true,
+      status: order.status,
+      coupons,
+      total,
+      unit_price: unit,
+      balance: fresh?.balance ?? 0,
+    });
+  } catch (e) {
+    if (deducted) {
+      try {
+        creditBalance(DATA_DIR, user.id, total, "CVS purchase failed — refund");
+        syncUsersToStoreConfig();
+      } catch {
+        /* */
+      }
+    }
+    const code = e.message === "Insufficient balance." ? 402 : e.status || 502;
+    res.status(code).json({ error: e.message || "CVS purchase failed", code: e.code || null });
+  }
+});
+
 app.get("/api/orders/mine", (req, res) => {
   const user = requireSessionUser(req, res);
   if (!user) return;
@@ -1316,6 +1485,14 @@ app.put("/api/admin/config", (req, res) => {
       return;
     }
     body.discount = d;
+  }
+  if (body.cvs != null) {
+    try {
+      body.cvs = normalizeCvsPurchasePatch(body.cvs);
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+      return;
+    }
   }
   writeStoreConfig(body);
   res.json({ ok: true, config: readStoreConfig() });

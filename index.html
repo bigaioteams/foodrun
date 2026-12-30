@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251230d">
+<link rel="stylesheet" href="foodrun.css?v=20251230e">
 </head>
 <body>
 
@@ -974,28 +974,56 @@ $("#zipin").addEventListener("keydown",e=>{if(e.key==="Enter")$("#zipgo").click(
 $("#keybtn").onclick=openKey;
 $("#cvspromo")?.addEventListener("click",openCvsCoupons);
 
+function cvsCodeText(c){
+  if(c==null)return "—";
+  if(typeof c==="string")return c;
+  return c.code||c.barcode||c.coupon_code||c.pin||c.number||c.id||"";
+}
+function formatCvsCodeDisplay(raw){
+  const s=String(raw||"").replace(/\s+/g,"");
+  if(s.length>=12&&/^\d+$/.test(s))return s.replace(/(.{4})/g,"$1 ").trim();
+  if(s.length>=8)return s.replace(/(.{4})/g,"$1 ").trim();
+  return String(raw||"").trim();
+}
 function cvsCouponsHtml(coupons){
   if(!Array.isArray(coupons)||!coupons.length)return "";
-  return `<ul style="margin:8px 0 0;padding-left:18px">${coupons.map(c=>{
-    const code=c.code||c.barcode||c.coupon_code||c.id||"—";
-    const exp=c.expiration||c.expires_at||c.expires||"";
-    return `<li><span class="cvs-code">${esc(String(code))}</span>${exp?` · exp ${esc(String(exp))}`:""}</li>`;
-  }).join("")}</ul>`;
+  return `<div class="cvs-codes">${coupons.map(c=>{
+    const raw=cvsCodeText(c);
+    const display=formatCvsCodeDisplay(raw);
+    const exp=c.expiration||c.expires_at||c.expires||c.exp_date||"";
+    const label=c.label||c.description||"";
+    return `<div class="cvs-code-card">
+      ${label?`<div class="cvs-code-label">${esc(label)}</div>`:""}
+      <button type="button" class="cvs-code-chip" data-cvs-copy="${esc(raw)}" title="Tap to copy">${esc(display||"—")}</button>
+      ${exp?`<div class="cvs-code-exp">Expires ${esc(String(exp))}</div>`:""}
+    </div>`;
+  }).join("")}</div>`;
+}
+function bindCvsCopyButtons(root){
+  (root||document).querySelectorAll("[data-cvs-copy]").forEach(btn=>{
+    btn.onclick=()=>{
+      const t=btn.dataset.cvsCopy||btn.textContent||"";
+      navigator.clipboard?.writeText(t.replace(/\s+/g,"").trim()||t.trim()).then(()=>toast("Copied")).catch(()=>toast("Could not copy",1));
+    };
+  });
 }
 function renderCvsOffers(data){
   const box=$("#cvsbox");
   if(!box)return;
   const offers=Array.isArray(data?.offers)?data.offers:[];
   if(!offers.length){box.innerHTML=`<p class="empty">No CVS coupons in stock right now. Try again later.</p>`;return;}
-  const credit=data.credit_usd!=null?`1 credit ≈ ${money(data.credit_usd)}`:"";
+  const balNote=S.user
+    ?`<p class="payhint" style="margin:0 0 10px;font-size:12px">Pay from balance · ${money(S.user.balance)} available</p>`
+    :`<p class="payhint" style="margin:0 0 10px;font-size:12px"><button type="button" class="btn ghost" id="cvssignin" style="padding:6px 12px">Sign in</button> to buy with account balance</p>`;
   box.innerHTML=`
-    ${credit?`<p class="payhint" style="margin:0 0 10px">${esc(credit)}</p>`:""}
+    ${balNote}
     <div class="cvs-offers">${offers.map((o,i)=>{
       const label=o.label||(`$${o.offer} off CVS`);
       const avail=o.available!=null?Number(o.available):null;
       const maxQ=Math.max(1,Math.min(20,Number(o.max_qty)||20));
-      const soldOut=avail===0;
-      const meta=[money(o.price_usd),o.credits_each!=null?`${esc(String(o.credits_each))} cr`:"",avail!=null?`${avail} left`:""].filter(Boolean).join(" · ");
+      const soldOut=!!o.sold_out||avail===0;
+      const price=o.price!=null?o.price:o.price_usd;
+      const meta=[money(price),avail!=null?`${avail} in stock`:""].filter(Boolean).join(" · ");
       return `<div class="cvs-offer${soldOut?" is-soldout":""}" data-i="${i}">
         <h4>${esc(label)}</h4>
         <p class="cvs-meta">${meta}</p>
@@ -1008,6 +1036,7 @@ function renderCvsOffers(data){
       </div>`;
     }).join("")}</div>
     <div id="cvsresult" class="cvs-result hidden"></div>`;
+  $("#cvssignin")?.addEventListener("click",()=>{closeSheet();openAuth("login");});
   box.querySelectorAll("[data-cvs-buy]").forEach(btn=>{
     btn.onclick=()=>{
       const row=btn.closest(".cvs-offer");
@@ -1018,29 +1047,37 @@ function renderCvsOffers(data){
   });
 }
 function openCvsCoupons(){
-  sheet(`<h3>CVS coupons</h3><p class="sub" style="margin-bottom:12px;font-size:14px">ExtraCare coupons · billed to store API credits</p><div id="cvsbox">Loading offers…</div>`,
+  sheet(`<h3>CVS coupons</h3><p class="sub" style="margin-bottom:12px;font-size:14px">Digital ExtraCare coupons — instant delivery</p><div id="cvsbox">Loading offers…</div>`,
   ()=>{$("#sheet")?.classList.add("sheet-cvs");});
-  api("/cvs/api/v1/offers")
-    .then(renderCvsOffers)
+  fetch("/api/cvs/offers",{credentials:"same-origin"})
+    .then(r=>r.json().then(d=>({ok:r.ok,d})))
+    .then(({ok,d})=>{if(!ok)throw new Error(d.error||"Could not load offers");renderCvsOffers(d);})
     .catch(e=>{const box=$("#cvsbox");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
 }
 function purchaseCvsOffer(offerValue,qty){
+  if(!S.user){toast("Sign in to buy coupons",1);closeSheet();openAuth("login");return;}
   const res=$("#cvsresult");
-  if(res){res.classList.remove("hidden");res.innerHTML=`<p class="payhint">Buying ${qty} coupon(s)…</p>`;}
-  api("/cvs/api/v1/orders",{method:"POST",body:{offer:offerValue,qty,submit:true}})
-    .then(d=>{
+  if(res){res.classList.remove("hidden");res.innerHTML=`<p class="payhint">Processing ${qty} coupon(s)…</p>`;}
+  fetch("/api/cvs/purchase",{
+    method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({offer:offerValue,qty}),
+  }).then(r=>r.json().then(d=>({ok:r.ok,d})))
+    .then(({ok,d})=>{
+      if(!ok)throw new Error(d.error||"Purchase failed");
       if(!res)return;
-      const st=d.status||"delivered";
-      const coupons=d.coupons||d.delivered||d.items||[];
-      res.innerHTML=`<p class="payhint good"><strong>${esc(String(st))}</strong>${d.credits_charged!=null?` · ${esc(String(d.credits_charged))} credits`:""}</p>
+      const coupons=d.coupons||[];
+      if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
+      res.innerHTML=`
+        <p class="payhint good" style="margin:0 0 10px">Delivered · charged ${money(d.total)}</p>
+        ${coupons.length?`<p class="payhint" style="margin:0 0 8px;font-size:12px">Tap a code to copy</p>`:""}
         ${cvsCouponsHtml(coupons)}
-        ${!coupons.length&&d.message?`<p>${esc(d.message)}</p>`:""}
-        ${!coupons.length?`<pre style="white-space:pre-wrap;font-size:11px;margin:8px 0 0;opacity:.85">${esc(JSON.stringify(d,null,2).slice(0,1200))}</pre>`:""}`;
-      toast("CVS order complete");
-      api("/cvs/api/v1/offers").then(renderCvsOffers).catch(()=>{});
+        ${!coupons.length?`<p class="payhint warn">Order placed — codes not in response. Contact support with your receipt.</p>`:""}`;
+      bindCvsCopyButtons(res);
+      toast("Coupons ready");
+      fetch("/api/cvs/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderCvsOffers(dd)).catch(()=>{});
     })
     .catch(e=>{
-      if(res)res.innerHTML=`<p class="payhint warn">${esc(e.message)}${e.code?` (${esc(String(e.code))})`:""}</p>`;
+      if(res)res.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;
       toast(e.message,1);
     });
 }
