@@ -508,7 +508,7 @@ function openAdmin() {
 }
 
 function refreshPricing() {
-  $("#kick").textContent = 100 - discountPct() + "% off your total";
+  $("#kick").textContent = discountPct() + "% OFF FOOD";
   const bc = $("#brandcount");
   if (bc) bc.textContent = BRANDS.length;
   if (S.menu) renderItems();

@@ -960,7 +960,7 @@ $("#zipin").addEventListener("keydown",e=>{if(e.key==="Enter")$("#zipgo").click(
 $("#keybtn").onclick=openKey;
 
 function refreshPricing(){
-  $("#kick").textContent=(100-discountPct())+"% off food";
+  $("#kick").textContent=discountPct()+"% OFF FOOD";
   const bc=$("#brandcount");if(bc)bc.textContent=BRANDS.length;
   if(S.menu)renderItems();
   if(S.cart.length){S.cart.forEach(l=>{const it=findItem(l.product_id);if(it){l.menu=menuPriceOf(it);l.retail=retailOf(it)}});renderCart();}
