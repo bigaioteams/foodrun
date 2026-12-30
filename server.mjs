@@ -22,6 +22,7 @@ import {
   sortCvsOffersForDisplay,
 } from "./lib/cvs-pricing.mjs";
 import { enrichCouponsWithValidity } from "./lib/cvs-expiry.mjs";
+import { normalizeMenuPayload } from "./lib/menu-pricing.mjs";
 import {
   cryptoRefundSnapshot,
   finalizeCheckout,
@@ -630,7 +631,13 @@ app.use("/api/proxy", async (req, res) => {
     });
     const ct = upstream.headers.get("content-type") || "";
     res.status(upstream.status);
-    if (ct.includes("application/json")) res.json(await upstream.json());
+    if (ct.includes("application/json")) {
+      let data = await upstream.json();
+      if (/\/api\/v1\/menu\b/i.test(sub) && data && Array.isArray(data.items)) {
+        data = normalizeMenuPayload(data);
+      }
+      res.json(data);
+    }
     else {
       const buf = Buffer.from(await upstream.arrayBuffer());
       if (ct) res.setHeader("Content-Type", ct);

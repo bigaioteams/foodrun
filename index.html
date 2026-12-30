@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251231c">
+<link rel="stylesheet" href="foodrun.css?v=20251231d">
 </head>
 <body>
 
@@ -559,16 +559,78 @@ function bindHeaderChrome(){
   }
 }
 bindHeaderChrome();
+function itemBaseCost(it){
+  if(!it||typeof it!=="object")return 0;
+  for(const key of["cost","price","base_price","retail_price","unit_price","amount"]){
+    const n=Number(it[key]);
+    if(Number.isFinite(n)&&n>0)return round2(n);
+  }
+  return 0;
+}
+function optionUnitPrice(o){
+  if(!o||typeof o!=="object")return 0;
+  for(const key of["price","cost","extra_price","amount"]){
+    const n=Number(o[key]);
+    if(Number.isFinite(n)&&n>0)return round2(n);
+  }
+  return 0;
+}
+function normalizeMenuCosts(menu){
+  if(!menu||!Array.isArray(menu.items))return menu;
+  return{...menu,items:menu.items.map(it=>{
+    const base=itemBaseCost(it);
+    return base>0?{...it,cost:base}:{...it};
+  })};
+}
+function modifierAddForSelection(groups,sel){
+  if(!groups?.length||!sel)return 0;
+  let add=0;const seen=new Set();
+  const bump=o=>{const p=optionUnitPrice(o);if(p>0)add+=p;};
+  for(const id of sel.choice_ids||[]){
+    const key=`c:${id}`;if(seen.has(key))continue;seen.add(key);
+    for(const g of groups){
+      const o=(g.options||g.choices||[]).find(x=>Number(x.choice_id??x.option_id)===Number(id));
+      if(o){bump(o);break;}
+    }
+  }
+  for(const c of sel.choices||[]){
+    const oid=c.option_id??c.choice_id;
+    const key=`o:${oid}:${c.group_id??""}`;
+    if(oid==null||seen.has(key))continue;seen.add(key);
+    for(const g of groups){
+      const o=(g.options||g.choices||[]).find(x=>String(x.option_id??x.choice_id)===String(oid));
+      if(o){bump(o);break;}
+    }
+  }
+  return round2(add);
+}
 // customer-facing retail price for a menu item: override wins, else menu cost × (1 − discount)
-function retailOf(it){
+function retailOf(it,unitCost){
   const o=overrides()[S.brand.slug+":"+it.product_id];
-  if(o!=null)return round2(o);
-  return round2((Number(it.cost)||0)*(1-discountPct()/100));
+  if(o!=null&&Number(o)>0)return round2(o);
+  const base=unitCost!=null?unitCost:itemBaseCost(it);
+  return round2(base*(1-discountPct()/100));
 }
 // the normal price shown on the menu: per-item override if set, otherwise the menu price
-function menuPriceOf(it){
+function menuPriceOf(it,unitCost){
   const o=overrides()[S.brand.slug+":"+it.product_id];
-  return o!=null?round2(o):Number(it.cost)||0;
+  if(o!=null&&Number(o)>0)return round2(o);
+  return unitCost!=null?round2(unitCost):itemBaseCost(it);
+}
+function menuItemPriceLabel(it){
+  const mp=menuPriceOf(it);
+  if(mp>0)return money(mp);
+  const key=S.brand?.slug+":"+it.product_id;
+  const groups=S.modCache[key];
+  if(groups?.length){
+    let est=itemBaseCost(it);
+    for(const g of groups){
+      const prices=(g.options||g.choices||[]).map(optionUnitPrice).filter(p=>p>0);
+      if(prices.length&&(g.mandatory||Number(g.min_selectable)>0))est+=Math.min(...prices);
+    }
+    if(est>0)return `from ${money(retailOf({...it,cost:est},est))}`;
+  }
+  return `<span class="price-varies">Pick options</span>`;
 }
 const store = {
   get key(){if(USE_PROXY)return "";return localStorage.getItem("fr_key")||sharedKey()},
@@ -615,7 +677,7 @@ function enrichMenuCategories(menu){
   });
   return menu;
 }
-function menuCacheKey(brandSlug,storeId){return "fr_menu_v2_"+brandSlug+"_"+storeId;}
+function menuCacheKey(brandSlug,storeId){return "fr_menu_v3_"+brandSlug+"_"+storeId;}
 const SESSION_KEY="fr_session_v1";
 const ORDER_KEY="fr_active_order_v1";
 const GUEST_ORDERS_KEY="fr_guest_orders_v1";
@@ -1394,7 +1456,7 @@ function renderStores(){
 
 /* ============ step 4: menu + cart ============ */
 function applyMenu(d){
-  const raw=(DEMO&&S.brand.slug==="fg")?DEMO_MENU:d;
+  const raw=(DEMO&&S.brand.slug==="fg")?DEMO_MENU:normalizeMenuCosts(d);
   S.menu=enrichMenuCategories(raw);
   S.cat=pickDefaultCategory(S.menu);
   S.menuShow=MENU_CHUNK;
@@ -1496,7 +1558,6 @@ function renderItems(){
   }
   const more=all.length>items.length;
   $("#items").innerHTML=items.map(it=>{
-    const mp=menuPriceOf(it);
     const img=it.image_url
       ?`<img src="${attrUrl(it.image_url)}" alt="" loading="lazy" decoding="async" width="320" height="200">`
       :"";
@@ -1510,7 +1571,7 @@ function renderItems(){
         <h4>${esc(it.name)}</h4>
         <div class="desc">${esc(it.description||"")}</div>
         <div class="foot">
-          <span class="price">${money(mp)}</span>
+          <span class="price">${menuItemPriceLabel(it)}</span>
           <button class="addbtn" data-pid="${esc(it.product_id)}" aria-label="Add ${esc(it.name)} to cart">+</button>
         </div>
       </div>
@@ -1537,7 +1598,7 @@ function addToCart(btn){
     .catch(()=>{S.modCache[key]=[];run([])});
 }
 function applyModifiers(it,groups){
-  if(!groups.length){pushLine(it,[]);toast(it.name+" added");return}
+  if(!groups.length){pushLine(it,{},[],[]);toast(it.name+" added");return}
   let html=`<h3>${esc(it.name)}</h3><p class="sub" style="margin:2px 0 6px">${money(menuPriceOf(it))} · choose options</p>`;
   groups.forEach((g,gi)=>{
     const opts=g.options||g.choices||[];
@@ -1546,7 +1607,7 @@ function applyModifiers(it,groups){
     opts.forEach(o=>{
       const id=o.choice_id!=null?o.choice_id:o.option_id;
       html+=`<label class="opt"><input type="${maxN===1?"radio":"checkbox"}" name="g${gi}" value="${gi}:${esc(id)}">
-        <span>${esc(o.label||o.name||id)}${o.price>0?` <small>(${money(o.price)})</small>`:""}</span></label>`;
+        <span>${esc(o.label||o.name||id)}${optionUnitPrice(o)>0?` <small>(${money(optionUnitPrice(o))})</small>`:""}</span></label>`;
     });
     html+="</div>";
   });
@@ -1561,14 +1622,17 @@ function applyModifiers(it,groups){
         if(String(id).match(/^\d+$/))sel.choice_ids.push(Number(id));
         else sel.choices.push({option_id:String(id),group_id:g.id});
       });
-      pushLine(it,sel,labels);closeSheet();toast(it.name+" added");
+      pushLine(it,sel,labels,groups);closeSheet();toast(it.name+" added");
     };
   });
 }
-function pushLine(it,sel,labels){
+function pushLine(it,sel,labels,groups){
+  const base=itemBaseCost(it);
+  const unit=round2(base+modifierAddForSelection(groups||[],sel||{}));
+  const priced={...it,cost:unit>0?unit:base};
   const ex=S.cart.find(l=>l.product_id===String(it.product_id)&&JSON.stringify(l.choice_ids||[])===JSON.stringify(sel.choice_ids||[])&&JSON.stringify(l.choices||[])===JSON.stringify(sel.choices||[]));
   if(ex)ex.qty++;
-  else S.cart.push({product_id:String(it.product_id),name:it.name,cost:Number(it.cost)||0,menu:menuPriceOf(it),retail:retailOf(it),qty:1,
+  else S.cart.push({product_id:String(it.product_id),name:it.name,cost:priced.cost||0,menu:menuPriceOf(priced,unit),retail:retailOf(priced,unit),qty:1,
     choice_ids:sel.choice_ids||[],choices:sel.choices||[],labels:labels||[]});
   renderCart();
 }
