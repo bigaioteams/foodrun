@@ -227,7 +227,12 @@ $("#tabs").onclick=e=>{
 async function loadBrandAdmin(){
   try{
     const meta=await fetch("/api/brands/sync-meta").then(r=>r.json());
-    $("#syncmeta").textContent=meta.syncedAt?`Last sync: ${new Date(meta.syncedAt).toLocaleString()} · ${meta.brandCount||"?"} chains`:"Not synced yet — click Sync";
+    const ord=meta.orderableCount!=null?`${meta.orderableCount} orderable`:"";
+    const off=meta.offlineCount!=null?`${meta.offlineCount} paused by API`:"";
+    const tail=[ord,off].filter(Boolean).join(" · ");
+    $("#syncmeta").textContent=meta.syncedAt
+      ?`Last sync: ${new Date(meta.syncedAt).toLocaleString()} · ${meta.brandCount||"?"} chains${tail?` (${tail})`:""} · auto every 6h + on deploy`
+      :"Not synced yet — click Sync (also runs on server boot)";
     const brands=await fetch("/api/brands").then(r=>r.json());
     $("#brandlist").innerHTML=`<table><thead><tr><th>Name</th><th>API slug</th><th>Max</th><th>Source</th></tr></thead><tbody>${
       brands.map(b=>`<tr><td>${esc(b.name)}</td><td><code>${esc(b.slug)}</code></td><td>${b.max!=null?"$"+b.max:"—"}</td><td>${b.autoAdded?"<span class='badge fail'>auto</span>":"<span class='badge ok'>catalog</span>"}</td></tr>`).join("")
@@ -238,7 +243,9 @@ $("#syncbr").onclick=async()=>{
   $("#syncbr").disabled=true;
   try{
     const d=await api("/api/admin/sync-brands",{method:"POST",body:"{}"});
-    toast("Synced "+d.meta.brandCount+" chains");
+    const m=d.meta||{};
+    const extra=m.newSlugs?.length?` (${m.newSlugs.join(", ")} new)`:"";
+    toast("Synced "+(m.brandCount||"?")+" chains"+extra);
     loadBrandAdmin();
   }catch(e){toast(e.message)}
   finally{$("#syncbr").disabled=false}

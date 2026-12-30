@@ -32,7 +32,7 @@ Orders are saved to **`data/orders.json`** when customers complete checkout.
 
 **Not automatic on the old single HTML file** — FoodRun only searched a **hardcoded list** in `index.html`.
 
-With **`npm start`**, the server **syncs brand slugs from Woolix’s public OpenAPI** (on boot and via Admin → **Restaurants → Sync from Woolix**). New API chains appear in **`data/brands.json`**; customers load them from **`GET /api/brands`**.
+With **`npm start`**, the server **syncs brand slugs from Woolix’s public OpenAPI** on boot, **every 6 hours**, and via Admin → **Restaurants → Sync from Woolix**. New Food Pickup chains land in **`brands.json`** on your persistent data disk; customers load them from **`GET /api/brands`**. Chains Woolix marks **temporarily offline** in the doc stay hidden from ordering.
 
 A location still only shows up if Woolix returns stores for that ZIP (same as before).
 

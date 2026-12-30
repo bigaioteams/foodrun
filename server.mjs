@@ -7,8 +7,13 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { randomUUID } from "crypto";
-import { syncBrandsFromWoolix, getMergedBrands, getSyncMeta } from "./lib/brand-sync.mjs";
-import { isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
+import {
+  configureBrandSyncPaths,
+  syncBrandsFromWoolix,
+  getMergedBrands,
+  getSyncMeta,
+} from "./lib/brand-sync.mjs";
+import { configureWoolixOfflinePaths, isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
 import { normalizeWoolixStatus } from "./lib/woolix-status.mjs";
 import {
   customerPriceForOffer,
@@ -160,6 +165,8 @@ function resolveDataDir() {
 }
 
 const DATA_DIR = resolveDataDir();
+configureBrandSyncPaths({ dataDir: DATA_DIR });
+configureWoolixOfflinePaths({ dataDir: DATA_DIR });
 const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
 const STORE_CONFIG_FILE = path.join(DATA_DIR, "store-config.json");
 const PORT = Number(process.env.PORT || 3000);
@@ -1767,15 +1774,26 @@ app.listen(PORT, () => {
   console.log(`FoodRun → http://localhost:${PORT}`);
   console.log(`Admin   → http://localhost:${PORT}/admin.html (password in FOODRUN_ADMIN_PASS)`);
   if (!API_KEY) console.warn("Warning: FOODRUN_API_KEY not set — live API proxy disabled.");
-  const runSync = async () => {
+  const BRAND_SYNC_INTERVAL_MS = Number(process.env.BRAND_SYNC_INTERVAL_MS);
+  const syncEveryMs =
+    Number.isFinite(BRAND_SYNC_INTERVAL_MS) && BRAND_SYNC_INTERVAL_MS >= 0
+      ? BRAND_SYNC_INTERVAL_MS
+      : 6 * 60 * 60 * 1000;
+
+  const runBrandSync = async (reason = "boot") => {
     try {
       const meta = await syncBrandsFromWoolix();
+      const newHint =
+        meta.newSlugs?.length > 0 ? ` · new: ${meta.newSlugs.join(", ")}` : "";
       console.log(
-        `Brand sync: ${meta.brandCount} chains, ${meta.offlineCount ?? "?"} offline (Woolix OpenAPI)`
+        `Brand sync (${reason}): ${meta.brandCount} chains, ${meta.orderableCount ?? "?"} orderable, ${meta.offlineCount ?? "?"} offline (Woolix OpenAPI)${newHint}`
       );
     } catch (e) {
       console.warn("Brand sync skipped:", e.message);
     }
   };
-  if (process.env.AUTO_SYNC_BRANDS !== "0") void runSync();
+  if (process.env.AUTO_SYNC_BRANDS !== "0") {
+    void runBrandSync("boot");
+    if (syncEveryMs > 0) setInterval(() => void runBrandSync("interval"), syncEveryMs);
+  }
 });
