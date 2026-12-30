@@ -180,6 +180,31 @@ const esc = s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":
 const attrUrl = u=>String(u??"").replace(/[\s"'<>]/g,"");
 const money = n=>"$"+(Number(n)||0).toFixed(2);
 const round2 = n=>Math.round((Number(n)||0)*100)/100;
+function parseMoneyUsd(s){
+  if(s==null||s==="")return NaN;
+  if(typeof s==="number")return s;
+  const n=Number(String(s).replace(/[^0-9.-]/g,""));
+  return Number.isFinite(n)?n:NaN;
+}
+/** Amount the customer actually paid — never log $0 over a real checkout total. */
+function loggedCustomerTotal(){
+  const lp=S.lastPayment||{};
+  if(lp.charged>0)return money(lp.charged);
+  if(lp.total>0)return money(lp.total);
+  const live=customerCheckoutTotal();
+  if(live>0)return money(live);
+  try{
+    const stash=JSON.parse(sessionStorage.getItem("fr_np_checkout")||"null");
+    if(stash?.total>0)return money(stash.total);
+  }catch(_){}
+  try{
+    const last=JSON.parse(sessionStorage.getItem("fr_last_crypto")||"null");
+    if(last?.total>0)return money(last.total);
+  }catch(_){}
+  const ao=loadActiveOrder();
+  if(ao?.lastPayment?.total>0)return money(ao.lastPayment.total);
+  return "";
+}
 
 /* ============ config: foodrun.config.js + server /api/store-config (no admin on customer site) ============ */
 const FR_CFG = window.FR_CONFIG||{};
@@ -245,7 +270,7 @@ function buildClientLogRow(status,extra){
     store_name:S.store?.name,mode:S.mode,
     items_summary:typeof itemsSummary==="function"?itemsSummary():"",
     payment_method:lp.method||"",
-    customer_total:typeof customerCheckoutTotal==="function"?money(customerCheckoutTotal()):"",
+    customer_total:loggedCustomerTotal(),
     service_fee:0,
     user_id:S.user?.id||"",user_email:S.user?.email||"",
     crypto_checkout_id:lp.checkoutId||"",
@@ -1642,7 +1667,21 @@ function changeQty(i,d){
   renderCart();
 }
 const BAG=`<svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`;
+function refreshCartLinePricing(line){
+  if(!line||!S.brand||!S.menu)return;
+  const it=findItem(line.product_id);
+  if(!it)return;
+  const groups=S.modCache[S.brand.slug+":"+line.product_id];
+  const sel={choice_ids:line.choice_ids||[],choices:line.choices||[]};
+  const base=itemBaseCost(it);
+  const unit=round2(base+modifierAddForSelection(groups||[],sel));
+  const priced={...it,cost:unit>0?unit:base};
+  line.cost=priced.cost||0;
+  line.menu=menuPriceOf(priced,unit);
+  line.retail=retailOf(priced,unit);
+}
 function renderCart(){
+  if(S.cart.length&&S.menu)S.cart.forEach(refreshCartLinePricing);
   // mode toggle
   const b=brandCartInfo(),st=S.store;
   const canDel=deliveryCapable(st)&&b.fulfill.includes("delivery");
@@ -1914,7 +1953,7 @@ function startTrack(jobId){
   if(S.lastPayment&&!S.lastPayment.job_id)S.lastPayment.job_id=jobId;
   rememberGuestOrder(jobId,{
     brandName:S.brand?.name,storeName:S.store?.name,
-    customer_total:typeof customerCheckoutTotal==="function"?money(customerCheckoutTotal()):"",
+    customer_total:loggedCustomerTotal(),
     status:"queued",
   });
   logOrder(buildClientLogRow("queued"));
@@ -1995,7 +2034,12 @@ function renderReceipt(d){
     credits_used:d.credit_used,credits_remaining:d.credit_remaining,
     items_summary:(r.items||[]).join(", "),
     payment_method:lp.method||"crypto",service_fee:0,
-    customer_total:money(customerCheckoutTotal()),
+    customer_total:loggedCustomerTotal(),
+    crypto_checkout_id:lp.checkoutId||"",
+    crypto_amount_usd:lp.total??null,
+    crypto_provider:lp.provider||"",
+    nowpayments_payment_id:lp.nowpaymentsPaymentId||"",
+    nowpayments_invoice_id:lp.invoiceId||"",
     user_id:S.user?.id||"",user_email:S.user?.email||""});
   const rows=[
     ["Restaurant",r.vendor_name],["Store address",r.store_address],
@@ -2098,7 +2142,7 @@ function renderFailed(d){
   rememberGuestOrder(S.job,{status:"failed",brandName:S.brand?.name,storeName:S.store?.name});
   logOrder({job_id:S.job,status:"failed",zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
     store_name:S.store?.name,mode:S.mode,error:err,payment_method:lp.method||"",
-    customer_total:lp.total!=null?money(lp.total):money(customerCheckoutTotal()),
+    customer_total:lp.total>0?money(lp.total):loggedCustomerTotal(),
     user_id:S.user?.id||"",user_email:S.user?.email||"",
     crypto_checkout_id:lp.checkoutId||"",
     crypto_amount_usd:lp.total??customerCheckoutTotal(),

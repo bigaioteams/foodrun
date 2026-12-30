@@ -229,6 +229,22 @@ function persistPendingCheckoutOrder(pending, overrides = {}) {
   if (!pending) return;
   upsertOrder(DATA_DIR, buildOrderFromPending(pending, overrides));
 }
+function persistQueuedCryptoOrder(pending, jobId) {
+  if (!pending || !jobId) return;
+  const meta = pending.meta && typeof pending.meta === "object" ? pending.meta : {};
+  const paid =
+    meta.customer_total && String(meta.customer_total).replace(/[^0-9.]/g, "")
+      ? String(meta.customer_total)
+      : pending.price_amount != null
+        ? moneyUsd(Number(pending.price_amount))
+        : "";
+  persistPendingCheckoutOrder(pending, {
+    status: "queued",
+    job_id: jobId,
+    customer_total: paid,
+    crypto_amount_usd: pending.price_amount ?? null,
+  });
+}
 function readStoreConfig() {
   try {
     const c = JSON.parse(fs.readFileSync(STORE_CONFIG_FILE, "utf8"));
@@ -840,7 +856,7 @@ app.post("/api/payments/nowpayments/finalize", async (req, res) => {
     });
     if (result.ok && result.job_id) {
       const pending = findPending(DATA_DIR, checkoutId);
-      persistPendingCheckoutOrder(pending, { status: "queued", job_id: result.job_id });
+      persistQueuedCryptoOrder(pending, result.job_id);
     }
     res.status(result.ok ? 200 : 202).json(result);
   } catch (e) {
@@ -887,7 +903,7 @@ app.post("/api/payments/nowpayments/ipn", async (req, res) => {
       const fin = await finalizeCheckout({ dataDir: DATA_DIR, checkoutId: orderId, placeWoolix: placeWoolixOrder });
       if (fin.ok && fin.job_id) {
         const pending = findPending(DATA_DIR, orderId);
-        persistPendingCheckoutOrder(pending, { status: "queued", job_id: fin.job_id });
+        persistQueuedCryptoOrder(pending, fin.job_id);
       }
     } catch (e) {
       console.warn("NOWPayments IPN finalize:", e.message);

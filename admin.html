@@ -273,6 +273,19 @@ async function loadStats(){
 function isCvsOrder(o){
   return o.brand==="cvs"||String(o.brand_name||"").toLowerCase()==="cvs"||String(o.items_summary||"").toLowerCase().includes("cvs");
 }
+function parseMoneyUsdAdmin(s){
+  if(s==null||s==="")return NaN;
+  if(typeof s==="number")return s;
+  const n=Number(String(s).replace(/[^0-9.-]/g,""));
+  return Number.isFinite(n)?n:NaN;
+}
+function adminCustomerPaid(o){
+  for(const v of[o?.customer_total,o?.balance_charged,o?.crypto_amount_usd,o?.total]){
+    const n=parseMoneyUsdAdmin(v);
+    if(Number.isFinite(n)&&n>0)return moneyNum(n);
+  }
+  return "—";
+}
 function woolixOrderCost(o){
   if(isCvsOrder(o)){
     const w=Number(o.woolix_cost_usd);
@@ -326,7 +339,7 @@ function orderTable(rows){
     <td><strong>${esc(o.credits_used??"—")}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
     <td>${cost!=null?"<strong>"+moneyNum(cost)+"</strong>"+(isCvsOrder(o)?`<br><span style=\"font-size:11px;color:var(--dim)\">CVS wholesale</span>`:(o.credits_used!=null&&o.credits_used!==""?`<br><span style=\"font-size:11px;color:var(--dim)\">`+esc(o.credits_used)+" cr × $0.25</span>":"")):"—"}</td>
     <td>${esc(o.api_subtotal||o.subtotal||"—")}</td>
-    <td>${esc(o.customer_total||o.total||"—")}</td>
+    <td>${esc(adminCustomerPaid(o))}</td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
     <td>${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<br><span style="font-size:11px;color:var(--dim)">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · ${esc(o.nowpayments_payment_id)}`:""}</span>${payExtra}`:""}${!o.payment_method&&o.crypto_checkout_id?payExtra:""}</td>
     <td>${esc(o.user_email||o.customer_name||"—")}</td>
