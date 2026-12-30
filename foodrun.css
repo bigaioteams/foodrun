@@ -176,17 +176,29 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
 .cvs-promo-text strong { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; color: #ff6b6b; }
 .cvs-promo-sub { font-size: 12px; color: var(--muted); font-weight: 500; line-height: 1.35; }
 .cvs-promo-go { font-size: 18px; color: var(--muted); font-weight: 700; flex-shrink: 0; }
-.cvs-offers { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; max-height: min(70vh, 520px); overflow: auto; }
-.cvs-offer {
-  display: grid; grid-template-columns: 1fr auto; gap: 10px 12px; align-items: center;
-  padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+.sheet.sheet-cvs { width: min(580px, 100%); padding: 22px 20px; }
+.cvs-offers {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  margin-top: 8px; max-height: min(68vh, 480px); overflow: auto; padding-right: 2px;
 }
-.cvs-offer h4 { margin: 0; font-size: 15px; font-weight: 700; }
-.cvs-offer .cvs-meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
-.cvs-offer .cvs-buy { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.cvs-offer {
+  display: flex; flex-direction: column; gap: 8px; align-items: stretch;
+  padding: 10px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+}
+.cvs-offer h4 { margin: 0; font-size: 13px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
+.cvs-offer .cvs-meta { font-size: 11px; color: var(--muted); margin: 0; line-height: 1.35; }
+.cvs-offer.is-soldout { opacity: 0.55; }
+.cvs-offer .cvs-buy { display: flex; gap: 6px; align-items: stretch; width: 100%; margin-top: auto; }
 .cvs-offer input[type="number"] {
-  width: 3.2rem; padding: 8px 6px; text-align: center; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--bg-soft); font-weight: 700;
+  width: 2.5rem; flex-shrink: 0; padding: 7px 4px; text-align: center; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg-soft); font-weight: 700; font-size: 13px;
+}
+.cvs-offer .cvs-buy .btn {
+  flex: 1; min-width: 0; padding: 8px 10px; font-size: 12px; border-radius: 10px;
+}
+@media (max-width: 440px) {
+  .cvs-offers { grid-template-columns: 1fr; }
+  .sheet.sheet-cvs { width: min(520px, 100%); }
 }
 .cvs-result { margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-soft); font-size: 13px; }
 .cvs-code { font-family: ui-monospace, monospace; font-weight: 700; letter-spacing: 0.04em; }
