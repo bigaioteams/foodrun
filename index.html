@@ -151,13 +151,32 @@ function loadBrands(){
 let DEMO = /[?&#]demo\b/.test(location.search+" "+decodeURIComponent(location.hash));
 const MAX_STORE_DISTANCE_MI=25;
 function normZip5(z){return String(z||"").replace(/\D/g,"").slice(0,5);}
+function parseStateFromStoreName(name){
+  const m=String(name||"").match(/,\s*([A-Z]{2})\s*$/);
+  return m?m[1].toUpperCase():"";
+}
+function storeStateAbbr(st){
+  const from=String(st.state||"").trim().toUpperCase();
+  if(/^[A-Z]{2}$/.test(from))return from;
+  return parseStateFromStoreName(st.name);
+}
+function storeDisplayAddr(st){
+  const line=[st.addr,st.city,st.state,st.zip].filter(Boolean).join(", ");
+  return line||String(st.name||"").trim();
+}
 function filterStoresNearZip(stores,zip){
   const tz=normZip5(zip);
+  const zipState=String(S.zipState||"").toUpperCase().slice(0,2);
   return(stores||[]).filter(st=>{
     const d=Number(st.distance);
-    if(Number.isFinite(d))return d<=MAX_STORE_DISTANCE_MI;
+    if(Number.isFinite(d)&&d>0)return d<=MAX_STORE_DISTANCE_MI;
     const sz=normZip5(st.zip);
-    return sz.length===5&&tz.length===5&&sz===tz;
+    if(sz.length===5&&tz.length===5&&sz===tz)return true;
+    if(zipState){
+      const stSt=storeStateAbbr(st);
+      if(stSt&&stSt===zipState)return true;
+    }
+    return false;
   }).sort((a,b)=>(Number(a.distance)||9999)-(Number(b.distance)||9999));
 }
 function filterAvailForZip(avail,zip){
@@ -196,6 +215,7 @@ const DEMO_MENU = {brand:"fiveguys",store_id:"121996",store_name:"Five Guys Bay 
 const S = {
   zip:"", brand:null, store:null, stores:[], menu:null, cat:"all", menuQuery:"",
   avail:{},                      // slug -> stores available at S.zip
+  zipState:"",                   // US state for ZIP (Bahia / zero-distance stores)
   mode:"pickup",                 // pickup | delivery | curbside
   cart:[],                       // {product_id,name,cost,qty,choice_ids,choices,labels}
   job:null, pollTimer:null, quoteTimer:null, modCache:{},
@@ -1151,7 +1171,7 @@ $("#zipgo").onclick=()=>{
   const z=$("#zipin").value.trim();
   if(!/^\d{5}$/.test(z)){toast("Enter a 5-digit US ZIP code",1);return}
   if(!USE_PROXY&&!store.key){openKey();toast("Add your API key first",1);return}
-  S.zip=z;S.avail={};
+  S.zip=z;S.avail={};S.zipState="";
   $("#brandzip").textContent="ZIP "+z;$("#brandzip2").textContent=z;
   $("#brandhint").textContent="Checking which restaurants are available near "+z+"…";
   $("#brandgrid").innerHTML='<div class="skel" style="height:160px"></div>'.repeat(6);
@@ -1169,12 +1189,13 @@ $("#zipgo").onclick=()=>{
       .then(r=>r.json().then(d=>({ok:r.ok,d})))
       .then(({ok,d})=>{
         if(!ok)throw new Error(d.error||"ZIP lookup failed");
+        S.zipState=d.state||"";
         done(d.avail,!!d.cached);
       })
       .catch(e=>{toast(e.message,1);$("#brandhint").textContent="Could not load restaurants — try again.";$("#brandgrid").innerHTML="";});
     return;
   }
-  mapPool(BRANDS.filter(b=>!b.orderingPaused),ZIP_PROBE_CONCURRENCY,b=>
+  const runProbe=()=>mapPool(BRANDS.filter(b=>!b.orderingPaused),ZIP_PROBE_CONCURRENCY,b=>
     api(`/${b.slug}/api/v1/stores?zip=${encodeURIComponent(z)}&limit=8`)
       .then(d=>({slug:b.slug,stores:filterStoresNearZip((d&&d.stores)||[],z)}))
       .catch(()=>({slug:b.slug,stores:[]}))
@@ -1183,6 +1204,11 @@ $("#zipgo").onclick=()=>{
     rs.forEach(r=>{if(r.stores.length)avail[r.slug]=r.stores});
     done(avail,false);
   });
+  fetch("https://api.zippopotam.us/us/"+encodeURIComponent(z))
+    .then(r=>r.ok?r.json():null)
+    .then(d=>{S.zipState=d?.places?.[0]?.["state abbreviation"]||"";})
+    .catch(()=>{})
+    .finally(()=>{void runProbe();});
 };
 $("#zipin").addEventListener("keydown",e=>{if(e.key==="Enter")$("#zipgo").click()});
 $("#keybtn").onclick=openKey;
@@ -1499,7 +1525,7 @@ function renderStores(){
     if(st.minimum_delivery_order)chips.push(`<span class="chip">$${st.minimum_delivery_order} delivery min</span>`);
     return `<button class="storecard" data-i="${i}" style="${gradCss(S.brand)}" ${open?"":"disabled"}>
       <div class="row1"><h3>${esc(st.name)}</h3><span class="dist">${st.distance!=null?st.distance.toFixed(1)+" mi":""}</span></div>
-      <p class="addr">${esc([st.addr,st.city,st.state,st.zip].filter(Boolean).join(", "))}</p>
+      <p class="addr">${esc(storeDisplayAddr(st))}</p>
       <div class="open ${open?"yes":"no"}">${open?"Open now":"Closed"}${st.pickup_available_time?` <span class="hours">· ${esc(st.pickup_available_time)}</span>`:""}</div>
       <div class="chips">${chips.join("")}</div>
     </button>`;
