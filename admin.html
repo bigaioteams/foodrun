@@ -125,9 +125,9 @@
       </div>
       <div class="field" style="max-width:20rem"><label>Label on order (optional)</label>
         <input type="text" id="shopnote" placeholder="e.g. personal use" maxlength="120"></div>
+      <div id="shopresult" class="admin-shop-result hidden" aria-live="polite"></div>
       <h4 style="margin:18px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">CVS ExtraCare coupons</h4>
       <div id="admincvsshop" class="admin-shop-grid"></div>
-      <div id="shopresult" style="margin-top:16px"></div>
     </div>
     <div class="admin-panel">
       <h3 style="margin:0 0 8px">Restaurant food</h3>
@@ -356,20 +356,34 @@ async function loadShopAdmin(){
         const note=($("#shopnote")?.value||"").trim();
         btn.disabled=true;
         const res=$("#shopresult");
-        if(res)res.innerHTML=`<p class="lede" style="margin:0">Buying… allow up to 90 seconds.</p>`;
+        if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede" style="margin:0">Buying… allow up to 90 seconds.</p>`;}
+        $("#tab-shop")?.scrollIntoView({behavior:"smooth",block:"start"});
         try{
           const r=await api("/api/admin/cvs/purchase",{method:"POST",body:JSON.stringify({offer,qty,note,admin_email:"admin"})});
           const coupons=r.coupons||[];
           const copyLabel=coupons.length===1?"Copy coupon":`Copy all ${coupons.length}`;
-          if(res)res.innerHTML=`
-            <p class="lede good" style="margin:0 0 10px">Order <code>${esc(r.order_id||"")}</code> · Woolix cost ${moneyNum(r.woolix_cost_usd)}${r.credits_used!=null?` · ${esc(r.credits_used)} credits used`:""}</p>
+          if(res){
+            res.classList.remove("hidden");
+            res.innerHTML=`<p class="admin-shop-result-title">✓ CVS purchase complete</p>
+            <p class="lede good" style="margin:0 0 10px">Order <code>${esc(r.order_id||"")}</code> · Woolix cost ${moneyNum(r.woolix_cost_usd)}${r.credits_used!=null?` · ${esc(r.credits_used)} credits used`:""} · logged under <strong>Orders</strong></p>
             ${coupons.length?`<button type="button" class="btn" id="shopcopyall" style="width:100%;margin-bottom:10px">${esc(copyLabel)}</button>`:""}
             ${coupons.map(c=>adminCvsCouponBlock(c)).join("")}
-            ${!coupons.length?"<p class=\"lede warn\">Coupons pending — check Orders or run validity check with the order ID.</p>":""}`;
+            ${!coupons.length?"<p class=\"lede warn\">Coupons pending — check Orders or run validity check with the order ID.</p>":""}
+            <div class="btnrow" style="margin-top:12px"><button type="button" class="btn ghost" id="shopvieword">Open in Orders</button></div>`;
+            res.scrollIntoView({behavior:"smooth",block:"nearest"});
+          }
           $("#shopcopyall")?.addEventListener("click",()=>void copyText(adminFormatAllCvsCouponsPlain(coupons), "Copied"));
-          loadShopAdmin();
+          $("#shopvieword")?.addEventListener("click",()=>{
+            $("#tabs button[data-tab='orders']")?.click();
+            setTimeout(()=>loadOrders(),50);
+          });
+          const cred=$("#shopcredits");
+          api("/api/admin/shop").then(d=>{
+            const w=d.woolix||{};
+            if(cred&&w.credits_remaining!=null)cred.textContent=`Woolix credits: ${w.credits_remaining} · $${w.credit_usd_rate??0.25}/credit (food + CVS on your key)`;
+          }).catch(()=>{});
         }catch(e){
-          if(res)res.innerHTML=`<p class="lede warn" style="margin:0">${esc(e.message)}</p>`;
+          if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede warn" style="margin:0">${esc(e.message)}</p>`;}
         }finally{btn.disabled=false}
       };
     });
@@ -460,18 +474,39 @@ function npFullyPaid(st){
 function cryptoNeedsAdminAction(o){
   const cid=o.crypto_checkout_id;
   if(!cid||o.status==="confirmed"||o.status==="failed")return false;
+  const np=String(o.crypto_payment_status||"").toLowerCase();
+  if(o.job_id&&o.status==="queued"&&npFullyPaid(np))return false;
   if(!o.job_id)return true;
   if(o.status==="awaiting_crypto"||o.status==="crypto_paid")return true;
-  const np=String(o.crypto_payment_status||"").toLowerCase();
   if(np&&!npFullyPaid(np))return true;
   return false;
+}
+function adminOrderStatusLabel(o){
+  const np=String(o.crypto_payment_status||"").toLowerCase();
+  const paid=npFullyPaid(np);
+  const st=String(o.status||"");
+  if(st==="queued"&&paid)return "Paid · preparing";
+  if(st==="crypto_paid"||(st==="awaiting_crypto"&&paid))return "Paid · placing order";
+  if(st==="awaiting_crypto")return "Awaiting crypto";
+  if(st==="queued")return "Preparing";
+  return st;
+}
+function adminOrderStatusBadge(o){
+  const st=String(o.status||"");
+  const np=String(o.crypto_payment_status||"").toLowerCase();
+  if(npFullyPaid(np)&&st!=="confirmed"&&st!=="failed")return "ok";
+  if(st==="confirmed")return "ok";
+  if(st==="failed")return "fail";
+  if(st==="awaiting_crypto"||st==="crypto_paid")return "wait";
+  if(st==="queued")return "wait";
+  return "";
 }
 function orderTable(rows){
   return `<table class="admin-table"><thead><tr>
     <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th><th></th>
   </tr></thead><tbody>${rows.map(o=>{
-    const st=o.status;
-    const badge=st==="confirmed"?"ok":st==="failed"?"fail":st==="queued"?"":st==="awaiting_crypto"||st==="crypto_paid"?"wait":"";
+    const stLabel=adminOrderStatusLabel(o);
+    const badge=adminOrderStatusBadge(o);
     const payExtra=o.crypto_payment_status?`<br><span style="font-size:11px;color:var(--dim)">NP ${esc(o.crypto_payment_status)}</span>`:"";
     const cost=woolixOrderCost(o);
     const cid=o.crypto_checkout_id||"";
@@ -483,7 +518,7 @@ function orderTable(rows){
     const actions=(act||details||force)?`<div class="admin-order-actions">${details}${act}${force}</div>`:"";
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
-    <td><span class="badge ${badge}">${esc(st)}</span></td>
+    <td><span class="badge ${badge}">${esc(stLabel)}</span></td>
     <td><strong>${esc(o.credits_used??"—")}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
     <td>${cost!=null?"<strong>"+moneyNum(cost)+"</strong>"+(isCvsOrder(o)?`<br><span style=\"font-size:11px;color:var(--dim)\">CVS wholesale</span>`:(o.credits_used!=null&&o.credits_used!==""?`<br><span style=\"font-size:11px;color:var(--dim)\">`+esc(o.credits_used)+" cr × $0.25</span>":"")):"—"}</td>
     <td>${esc(o.api_subtotal||o.subtotal||"—")}</td>

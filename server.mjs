@@ -265,6 +265,7 @@ function persistQueuedCryptoOrder(pending, jobId) {
     job_id: jobId,
     customer_total: paid,
     crypto_amount_usd: pending.price_amount ?? null,
+    crypto_payment_status: pending.payment_status || "finished",
   });
 }
 function readStoreConfig() {
@@ -921,6 +922,38 @@ app.get("/api/payments/refund-info", (req, res) => {
   });
 });
 
+/** Guest recovery: poll NOWPayments without placing (checkout id is the secret). */
+app.post("/api/payments/nowpayments/status", async (req, res) => {
+  const checkoutId = String(req.body?.checkout_id || "").trim();
+  if (!checkoutId) {
+    res.status(400).json({ error: "checkout_id required" });
+    return;
+  }
+  try {
+    const sync = await syncPendingPaymentFromProvider(DATA_DIR, checkoutId);
+    const p = sync.pending;
+    if (!p) {
+      res.status(404).json({ error: "Checkout not found or expired." });
+      return;
+    }
+    const paid = Boolean(sync.paid || sync.admin_payable || isPaidStatus(p.payment_status));
+    const meta = p.meta && typeof p.meta === "object" ? p.meta : {};
+    res.json({
+      ok: true,
+      checkout_id: checkoutId,
+      payment_status: sync.remote_status || p.payment_status || "",
+      paid,
+      placed: Boolean(p.job_id),
+      job_id: p.job_id || "",
+      invoice_url: p.invoice_url || "",
+      price_amount: p.price_amount,
+      meta,
+    });
+  } catch (e) {
+    res.status(502).json({ error: e.message || "Could not load payment status" });
+  }
+});
+
 app.post("/api/payments/nowpayments/finalize", async (req, res) => {
   const checkoutId = String(req.body?.checkout_id || "").trim();
   if (!checkoutId) {
@@ -974,7 +1007,11 @@ app.post("/api/payments/nowpayments/ipn", async (req, res) => {
           ? "queued"
           : "crypto_paid"
         : "awaiting_crypto";
-      persistPendingCheckoutOrder(updated, { status: ipnStatus, job_id: updated.job_id || "" });
+      persistPendingCheckoutOrder(updated, {
+        status: ipnStatus,
+        job_id: updated.job_id || "",
+        crypto_payment_status: paymentStatus || updated.payment_status || "",
+      });
     }
   }
   if (orderId && (paymentStatus === "finished" || paymentStatus === "confirmed")) {
@@ -1657,16 +1694,18 @@ app.get("/api/admin/orders", (req, res) => {
   }
   const q = String(req.query.status || "").trim();
   let list = readOrders();
-  const knownCrypto = new Set(list.map((o) => o.crypto_checkout_id).filter(Boolean));
   for (const p of readPending(DATA_DIR)) {
-    if (knownCrypto.has(p.id)) continue;
-    list.push(
-      buildOrderFromPending(p, {
-        logged_at: p.created_at || new Date().toISOString(),
-        status: p.job_id ? "queued" : isPaidStatus(p.payment_status) ? "crypto_paid" : "awaiting_crypto",
-        job_id: p.job_id || "",
-      }),
-    );
+    const cid = String(p.id || "");
+    const ix = cid ? list.findIndex((o) => String(o.crypto_checkout_id || "") === cid) : -1;
+  const rowStatus = p.job_id ? "queued" : isPaidStatus(p.payment_status) ? "crypto_paid" : "awaiting_crypto";
+    const fresh = buildOrderFromPending(p, {
+      logged_at: p.created_at || new Date().toISOString(),
+      status: rowStatus,
+      job_id: p.job_id || "",
+      crypto_payment_status: p.payment_status || "",
+    });
+    if (ix >= 0) list[ix] = mergeOrderPatch(list[ix], fresh);
+    else list.push(fresh);
   }
   list.sort((a, b) => String(b.logged_at || "").localeCompare(String(a.logged_at || "")));
   if (q) list = list.filter((o) => o.status === q);

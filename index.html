@@ -1969,6 +1969,8 @@ function openReview(body){
           try{
             sessionStorage.setItem("fr_np_checkout",JSON.stringify({
               checkoutId:d.checkoutId,total:customerCheckoutTotal(),provider:"nowpayments",
+              invoiceUrl:d.invoiceUrl||"",
+              brandName:S.brand?.name||"",storeName:S.store?.name||"",zip:S.zip||"",
             }));
           }catch(_){}
           location.href=d.invoiceUrl;
@@ -2017,48 +2019,130 @@ function startTrack(jobId){
   showTrackPollingUi();
   poll();
 }
+function applyCryptoCheckoutStash(stash){
+  if(!stash||typeof stash!=="object")return;
+  if(stash.zip){S.zip=stash.zip;const zi=$("#zipin");if(zi)zi.value=stash.zip;}
+  if(stash.brandName)rememberGuestOrder(stash.job_id||S.job||"pending",{
+    brandName:stash.brandName,storeName:stash.storeName,customer_total:stash.total?money(stash.total):undefined,
+  });
+}
+function fetchCryptoCheckoutStatus(checkoutId){
+  return fetch("/api/payments/nowpayments/status",{
+    method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({checkout_id:checkoutId}),
+  }).then(r=>r.json().then(d=>({ok:r.ok,d})));
+}
+function cryptoStatusHint(st){
+  const s=String(st||"").toLowerCase();
+  if(s==="finished"||s==="confirmed")return "Payment received — finishing your order…";
+  if(s==="confirming"||s==="sending")return "Payment detected — waiting for confirmation…";
+  if(s==="waiting"||s==="partially_paid")return "Payment in progress on the blockchain…";
+  return "Waiting for payment confirmation (this can take a few minutes)…";
+}
+function showNpWaitingUi(box,checkoutId,stash,statusNote){
+  const ref=`<code style="font-size:12px">${esc(checkoutId)}</code>`;
+  const inv=stash?.invoiceUrl||"";
+  box.innerHTML=`<h2>Confirming crypto payment</h2>
+    <p class="sub">${esc(statusNote||"This may take a few minutes after you pay.")}</p>
+    <p class="payhint" style="font-size:12px;margin:8px 0 0">Payment reference ${ref} — save it for support.</p>
+    <div class="spin" style="margin:16px auto"></div>
+    ${inv?`<div class="btnrow" style="margin-top:12px"><a class="btn ghost" href="${esc(inv)}" target="_blank" rel="noopener">Re-open payment page</a></div>`:""}`;
+}
+function showNpRecoveryUi(box,checkoutId,stash,message,paid){
+  const ref=`<code>${esc(checkoutId)}</code>`;
+  const inv=stash?.invoiceUrl||"";
+  box.innerHTML=`<div class="${paid?"big-ok":"big-bad"}">${paid?"Payment received":"Still confirming payment"}</div>
+    <p class="sub">${esc(message)}</p>
+    <p class="payhint" style="font-size:12px">Reference ${ref}. Paid orders usually appear within 10 minutes — use <strong>Track order</strong> with your job ID when ready.</p>
+    <div class="btnrow">
+      <button type="button" class="btn" id="npretry">Keep checking</button>
+      <button type="button" class="btn ghost" id="nptrack">Track order</button>
+      ${inv?`<a class="btn ghost" href="${esc(inv)}" target="_blank" rel="noopener">Payment page</a>`:""}
+      <button type="button" class="btn ghost" id="nphome">Home</button>
+    </div>`;
+  $("#npretry").onclick=()=>handleNpReturn(checkoutId);
+  $("#nptrack").onclick=()=>{$("#ordersbtn")?.click();};
+  $("#nphome").onclick=()=>{location.href="/";};
+}
 function handleNpReturn(checkoutId){
   setStep(5);
   const box=$("#trackbox");
-  box.innerHTML=`<h2>Confirming crypto payment…</h2><p class="sub">This may take a minute after you pay.</p><div class="spin"></div>`;
+  let stash=null;
+  try{stash=JSON.parse(sessionStorage.getItem("fr_np_checkout")||"null");}catch(_){}
+  if(!stash||stash.checkoutId!==checkoutId)stash={...(stash||{}),checkoutId};
+  applyCryptoCheckoutStash(stash);
+  showNpWaitingUi(box,checkoutId,stash);
   let tries=0;
+  let settled=false;
+  const maxTries=150;
   const attempt=()=>{
+    if(settled)return;
+    fetchCryptoCheckoutStatus(checkoutId).then(({ok:stOk,d:st})=>{
+      if(settled)return;
+      if(stOk&&st.placed&&st.job_id){
+        settled=true;
+        finalizeAndTrack(st.job_id,st);
+        return;
+      }
+      if(stOk&&st.paid&&!st.placed){
+        showNpWaitingUi(box,checkoutId,stash,cryptoStatusHint(st.payment_status));
+      }else if(stOk&&st.payment_status){
+        showNpWaitingUi(box,checkoutId,stash,cryptoStatusHint(st.payment_status));
+      }
+      if(stOk&&st.meta)applyCryptoCheckoutStash({...stash,...st.meta,total:st.price_amount??stash?.total,checkoutId});
+    }).catch(()=>{}).finally(()=>{
+    if(settled)return;
     fetch("/api/payments/nowpayments/finalize",{
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({checkout_id:checkoutId}),
     }).then(r=>r.json().then(d=>({status:r.status,d}))).then(({status,d})=>{
+      if(settled)return;
       if(d.ok&&d.job_id){
-        let stash=null;
-        try{stash=JSON.parse(sessionStorage.getItem("fr_np_checkout")||"null");}catch(_){}
-        S.lastPayment={
-          method:"crypto",provider:"nowpayments",
-          total:d.price_amount??stash?.total??null,
-          fees:passThroughFees(),
-          checkoutId:d.checkout_id||stash?.checkoutId||checkoutId,
-          invoiceId:d.invoice_id||"",
-          nowpaymentsPaymentId:d.nowpayments_payment_id||"",
-          job_id:d.job_id,
-        };
-        try{sessionStorage.setItem("fr_last_crypto",JSON.stringify(S.lastPayment));}catch(_){}
-        try{sessionStorage.removeItem("fr_np_checkout");}catch(_){}
-        history.replaceState({},"",location.pathname);
-        startTrack(d.job_id);
+        settled=true;
+        finalizeAndTrack(d.job_id,d);
         return;
       }
       if(status===202||d.status==="awaiting_payment"){
-        tries++;if(tries>40){throw new Error("Payment not confirmed yet. Refresh in a minute or contact support.");}
-        setTimeout(attempt,3000);
+        tries++;
+        const paidish=/finished|confirmed|confirming|sending|partially_paid/i.test(String(d.payment_status||""));
+        if(tries>maxTries){
+          showNpRecoveryUi(box,checkoutId,stash,
+            paidish?"Your payment likely went through — we are still placing the restaurant order. Tap Keep checking or Track order in a minute."
+              :"Payment is not confirmed yet. If you already paid, tap Keep checking — do not start a second checkout.",
+            paidish);
+          return;
+        }
+        if(paidish)showNpWaitingUi(box,checkoutId,stash,cryptoStatusHint(d.payment_status));
+        setTimeout(attempt,4000);
         return;
       }
       throw new Error(d.error||d.message||"Payment could not be confirmed");
     }).catch(e=>{
-      box.innerHTML=`<div class="big-bad">Payment pending</div><p class="sub">${esc(e.message)}</p>
-        <div class="btnrow"><button type="button" class="btn" id="npretry">Try again</button>
-        <button type="button" class="btn ghost" id="nphome">Home</button></div>`;
-      $("#npretry").onclick=()=>handleNpReturn(checkoutId);
-      $("#nphome").onclick=()=>{location.href="/";};
+      fetchCryptoCheckoutStatus(checkoutId).then(({ok,d})=>{
+        const paid=ok&&d.paid;
+        showNpRecoveryUi(box,checkoutId,stash,e.message,paid);
+      }).catch(()=>showNpRecoveryUi(box,checkoutId,stash,e.message,false));
+    });
     });
   };
+  function finalizeAndTrack(jobId,d){
+    let s=null;
+    try{s=JSON.parse(sessionStorage.getItem("fr_np_checkout")||"null");}catch(_){}
+    S.lastPayment={
+      method:"crypto",provider:"nowpayments",
+      total:d.price_amount??s?.total??null,
+      fees:passThroughFees(),
+      checkoutId:d.checkout_id||s?.checkoutId||checkoutId,
+      invoiceId:d.invoice_id||"",
+      nowpaymentsPaymentId:d.nowpayments_payment_id||"",
+      job_id:jobId,
+    };
+    try{sessionStorage.setItem("fr_last_crypto",JSON.stringify(S.lastPayment));}catch(_){}
+    try{sessionStorage.removeItem("fr_np_checkout");}catch(_){}
+    history.replaceState({},"",location.pathname);
+    toast("Payment received — preparing your order");
+    startTrack(jobId);
+  }
   attempt();
 }
 function poll(){

@@ -813,6 +813,13 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 .admin-shop-card .shop-qty-lbl { font-size: 11px; font-weight: 700; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
 .admin-shop-card .shop-qty-lbl input { width: 4rem; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg-soft); color: var(--text); }
 .admin-shop-card .shop-buyrow .btn { flex: 1; min-width: 5rem; }
+.admin-shop-result {
+  margin: 16px 0; padding: 16px 18px; border-radius: 16px;
+  border: 1px solid rgba(61, 214, 140, 0.35);
+  background: linear-gradient(145deg, rgba(61, 214, 140, 0.12), rgba(0, 0, 0, 0.2));
+}
+.admin-shop-result.hidden { display: none; }
+.admin-shop-result-title { margin: 0 0 8px; font-size: 1.1rem; font-weight: 800; color: var(--good); }
 
 /* —— Admin form controls (one theme everywhere) —— */
 .admin-body .field { margin: 12px 0; }
