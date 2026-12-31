@@ -890,7 +890,7 @@ app.post("/api/payments/nowpayments/checkout", async (req, res) => {
       meta: body.meta || {},
       payCurrency: body.pay_currency || cryptoCfg.payCurrency || "",
       userId: user?.id || "",
-      userEmail: user?.email || "",
+      userEmail: user?.email || String(body.meta?.user_email || "").trim(),
     });
     const pending = findPending(DATA_DIR, result.checkoutId);
     persistPendingCheckoutOrder(pending, { status: "awaiting_crypto", job_id: "" });

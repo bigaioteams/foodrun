@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251231e">
+<link rel="stylesheet" href="foodrun.css?v=20251231f">
 </head>
 <body>
 
@@ -320,7 +320,7 @@ function buildClientLogRow(status,extra){
     payment_method:lp.method||"",
     customer_total:loggedCustomerTotal(),
     service_fee:0,
-    user_id:S.user?.id||"",user_email:S.user?.email||"",
+    user_id:S.user?.id||"",user_email:S.user?.email||checkoutEmailFromForm()||"",
     crypto_checkout_id:lp.checkoutId||"",
     crypto_amount_usd:lp.total??(typeof customerCheckoutTotal==="function"?customerCheckoutTotal():null),
     crypto_provider:lp.provider||"",
@@ -373,7 +373,8 @@ function orderDetailPanelHtml(payload){
     <div class="btnrow" style="margin-top:12px">
       ${st==="confirmed"?`<button type="button" class="btn ghost" id="orddlpng">Download confirmation</button>`:""}
       <button type="button" class="btn" id="ordtracklive">${st==="confirmed"||st==="failed"?"Open full receipt":"Refresh & track"}</button>
-    </div>`;
+    </div>
+    ${live?.job_id||order.job_id?trackLinkActionsHtml(live?.job_id||order.job_id):""}`;
 }
 function loadReceiptImage(jobId){
   const img=$("#ordreceiptimg");
@@ -427,6 +428,7 @@ function openCustomerOrderDetail(jobId){
       ord.innerHTML=orderDetailPanelHtml(d);
       if(d.receipt_ready)loadReceiptImage(jobId);
       bindOrderDetailActions(jobId,d);
+      bindTrackLinkButtons($("#orddet"));
     })
     .catch(e=>{if($("#orddet"))$("#orddet").innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
 }
@@ -459,19 +461,42 @@ function refreshLiveOrderStatuses(rows,renderRows){
   }).catch(()=>o))).then(()=>renderRows(rows));
 }
 function openOrderHistory(){
-  const findForm=`<div class="field" style="margin-top:12px"><label>Find by order ID</label>
+  const pending=loadPendingCryptos();
+  const pendingBlock=pending.length?`<div class="field" style="margin-top:8px"><label>Resume crypto checkout</label>
+    <div id="pendingcrypto">${pending.map(p=>`<button type="button" class="orderhist-row" data-resume-crypto="${esc(p.checkoutId)}" style="width:100%;text-align:left;margin-bottom:8px">
+      <strong>${esc(p.brandName||"Food order")}</strong>
+      <span class="orderhist-meta">${esc(p.storeName||"")}${p.total?` · ${esc(money(p.total))}`:""} · paid? check status</span>
+    </button>`).join("")}</div>
+    <p class="payhint" style="font-size:12px;margin:6px 0 0">If you paid and left the site, tap to finish — or use the payment reference below.</p></div>`:"";
+  const findForm=`<div class="field" style="margin-top:12px"><label>Track link or order ID</label>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <input id="findjobin" placeholder="Paste job ID from checkout" style="flex:1;min-width:12rem">
+      <input id="findjobin" placeholder="Job ID or paste track link" style="flex:1;min-width:12rem">
       <button type="button" class="btn" id="findjobgo">Look up</button>
     </div>
-    <p class="payhint" style="font-size:12px;margin:8px 0 0">Shown on the order screen as <code>Job …</code>. Saved on this device when you place an order.</p></div>`;
+    <p class="payhint" style="font-size:12px;margin:8px 0 0">Use the <strong>Copy track link</strong> button after checkout, or the <code>Job …</code> code on your receipt.</p></div>
+    <div class="field" style="margin-top:12px"><label>Crypto payment reference</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="findcryptoin" placeholder="From payment screen or email receipt" style="flex:1;min-width:12rem">
+      <button type="button" class="btn ghost" id="findcryptogo">Find order</button>
+    </div>
+    <p class="payhint" style="font-size:12px;margin:8px 0 0">Long UUID from checkout — works on any phone or computer.</p></div>`;
   const loginHint=S.user?"":`<p class="payhint" style="margin:0 0 10px"><button type="button" class="btn ghost" id="ordlogin" style="padding:6px 12px">Sign in</button> with the same email to sync orders across devices.</p>`;
-  sheet(`<h3>${S.user?"Your orders":"Track your order"}</h3>${loginHint}${findForm}<div id="orderhist">Loading…</div>`,
+  sheet(`<h3>${S.user?"Your orders":"Track your order"}</h3>${loginHint}${pendingBlock}${findForm}<div id="orderhist">Loading…</div>`,
   ()=>{
     $("#ordlogin")?.addEventListener("click",()=>{closeSheet();openAuth("login");});
+    $("#pendingcrypto")?.querySelectorAll("[data-resume-crypto]").forEach(btn=>{
+      btn.onclick=()=>lookupByCheckoutRef(btn.dataset.resumeCrypto);
+    });
+    $("#findcryptogo")?.addEventListener("click",()=>lookupByCheckoutRef($("#findcryptoin")?.value));
     $("#findjobgo")?.addEventListener("click",()=>{
-      const id=$("#findjobin")?.value.trim();
-      if(!id){toast("Paste your job ID",1);return;}
+      let id=$("#findjobin")?.value.trim();
+      if(!id){toast("Paste a job ID or track link",1);return;}
+      try{
+        const u=new URL(id,location.origin);
+        const t=u.searchParams.get("track");
+        if(t)id=t;
+        else if(u.hash.startsWith("#order-"))id=decodeURIComponent(u.hash.slice(7));
+      }catch(_){}
       closeSheet();
       S.job=id;
       saveActiveOrder("polling");
@@ -760,7 +785,99 @@ function menuCacheKey(brandSlug,storeId){return "fr_menu_v3_"+brandSlug+"_"+stor
 const SESSION_KEY="fr_session_v1";
 const ORDER_KEY="fr_active_order_v1";
 const GUEST_ORDERS_KEY="fr_guest_orders_v1";
+const NP_CHECKOUT_LS_KEY="fr_np_checkout_v1";
+const PENDING_CRYPTO_KEY="fr_pending_crypto_v1";
 const ORDER_TTL_MS=30*24*60*60*1000;
+function trackUrlForJob(jobId){
+  if(!jobId)return location.origin+location.pathname;
+  const u=new URL(location.href);
+  u.search="";
+  u.hash="";
+  u.searchParams.set("track",String(jobId));
+  return u.toString();
+}
+function copyTrackLink(jobId,label){
+  const url=trackUrlForJob(jobId);
+  return copyText(url,label||"Track link copied — save or message it to open this order on any device");
+}
+function trackLinkActionsHtml(jobId,extraBtn){
+  if(!jobId)return "";
+  return `<div class="btnrow" style="margin-top:12px">
+    <button type="button" class="btn ghost copy-track-link" data-track-job="${esc(jobId)}">Copy track link</button>
+    ${extraBtn||""}
+  </div>
+  <p class="payhint" style="font-size:12px;margin:8px 0 0">Bookmark or text this link — works without signing in.</p>`;
+}
+function bindTrackLinkButtons(root){
+  (root||document).querySelectorAll(".copy-track-link").forEach(btn=>{
+    btn.onclick=()=>copyTrackLink(btn.dataset.trackJob);
+  });
+}
+function syncNpCheckoutStash(obj){
+  if(!obj||!obj.checkoutId)return;
+  try{sessionStorage.setItem("fr_np_checkout",JSON.stringify(obj));}catch(_){}
+  try{localStorage.setItem(NP_CHECKOUT_LS_KEY,JSON.stringify({...obj,savedAt:Date.now()}));}catch(_){}
+}
+function loadNpCheckoutStash(checkoutId){
+  let stash=null;
+  try{stash=JSON.parse(sessionStorage.getItem("fr_np_checkout")||"null");}catch(_){}
+  if(stash&&stash.checkoutId===checkoutId)return stash;
+  try{stash=JSON.parse(localStorage.getItem(NP_CHECKOUT_LS_KEY)||"null");}catch(_){}
+  if(stash&&stash.checkoutId===checkoutId)return stash;
+  if(stash?.checkoutId&&!checkoutId)return stash;
+  return checkoutId?{checkoutId}:null;
+}
+function rememberPendingCrypto(checkoutId,extra){
+  if(!checkoutId)return;
+  const id=String(checkoutId);
+  const list=(()=>{try{const a=JSON.parse(localStorage.getItem(PENDING_CRYPTO_KEY)||"[]");return Array.isArray(a)?a:[];}catch{return[];}})()
+    .filter(x=>String(x.checkoutId)!==id);
+  list.unshift({checkoutId:id,savedAt:Date.now(),...extra});
+  try{localStorage.setItem(PENDING_CRYPTO_KEY,JSON.stringify(list.slice(0,15)));}catch(_){}
+}
+function loadPendingCryptos(){
+  try{
+    const list=JSON.parse(localStorage.getItem(PENDING_CRYPTO_KEY)||"[]");
+    return Array.isArray(list)?list.filter(x=>Date.now()-(x.savedAt||0)<ORDER_TTL_MS):[];
+  }catch{return[];}
+}
+function clearPendingCrypto(checkoutId){
+  if(!checkoutId)return;
+  const id=String(checkoutId);
+  const list=loadPendingCryptos().filter(x=>String(x.checkoutId)!==id);
+  try{localStorage.setItem(PENDING_CRYPTO_KEY,JSON.stringify(list));}catch(_){}
+}
+function checkoutEmailFromForm(){
+  return ($("#pemail")?.value||"").trim().toLowerCase();
+}
+async function lookupByCheckoutRef(rawRef){
+  const ref=String(rawRef||"").trim();
+  if(!ref||ref.length<8){toast("Paste your full payment reference",1);return;}
+  const cid=ref.includes("-")?ref:ref;
+  const {ok,d}=await fetchCryptoCheckoutStatus(cid).then(r=>({ok:r.ok,d:r.d}));
+  if(!ok||!d.checkout_id){
+    toast(d?.error||"Payment reference not found",1);
+    return;
+  }
+  if(d.placed&&d.job_id){
+    rememberGuestOrder(d.job_id,{status:"placed",brandName:d.meta?.brand_name,storeName:d.meta?.store_name,customer_total:d.meta?.customer_total});
+    clearPendingCrypto(d.checkout_id);
+    closeSheet();
+    S.job=d.job_id;
+    saveActiveOrder("polling");
+    toast("Order found");
+    openCustomerOrderDetail(d.job_id);
+    return;
+  }
+  if(d.paid){
+    closeSheet();
+    handleNpReturn(d.checkout_id);
+    return;
+  }
+  toast("Payment not confirmed yet — opening status check…",0);
+  closeSheet();
+  handleNpReturn(d.checkout_id);
+}
 function loadGuestOrders(){
   try{
     const list=JSON.parse(localStorage.getItem(GUEST_ORDERS_KEY)||"[]");
@@ -895,10 +1012,18 @@ function showTrackPollingUi(){
   $("#trackbox").innerHTML=`
     <div class="backbar"><button type="button" class="back" id="trackhome">← Keep shopping later</button></div>
     <h2>Order placed</h2>${pend}<p class="sub">Payment complete · waiting for restaurant confirmation.</p>
-    <p class="payhint" style="font-size:12px;margin:8px 0 0">Job <code>${esc(S.job)}</code></p><div class="spin"></div>`;
+    <p class="payhint" style="font-size:12px;margin:8px 0 0">Job <code>${esc(S.job)}</code></p>
+    ${trackLinkActionsHtml(S.job)}
+    <div class="spin"></div>`;
   $("#trackhome")?.addEventListener("click",()=>setStep(1,{skipHistory:false}));
+  bindTrackLinkButtons($("#trackbox"));
 }
 async function bootRestore(){
+  const qsTrack=new URLSearchParams(location.search).get("track");
+  if(qsTrack){
+    const clean=location.pathname+"#order-"+encodeURIComponent(qsTrack.trim());
+    history.replaceState({frStep:5,frJob:qsTrack.trim()},"",clean);
+  }
   const hash=location.hash.replace(/^#/,"");
   const m=hash.match(/^order-(.+)$/);
   const fromStore=loadActiveOrder();
@@ -961,9 +1086,13 @@ async function restoreSession(){
 }
 function syncHistoryFromStep(){
   const step=Number(document.body.dataset.step)||1;
-  let url=location.pathname+location.search;
-  if(step===5&&S.job)url=`#order-${encodeURIComponent(S.job)}`;
-  else if(step>1)url=`#step-${step}`;
+  let url=location.pathname;
+  if(step===5&&S.job){
+    const u=new URL(location.href);
+    u.search="";u.hash="";
+    u.searchParams.set("track",String(S.job));
+    url=u.pathname+u.search;
+  }else if(step>1)url=location.pathname+`#step-${step}`;
   history.replaceState({frStep:step,frJob:S.job||null},"",url);
 }
 function showShopFromSession(){
@@ -1855,6 +1984,8 @@ function openReview(body){
     <div id="chkbreak">${checkoutBreakdownHtml()}</div>
     ${payTabs}
     <div class="field" style="margin-top:12px"><label>Name for the order</label><input id="pname" placeholder="First Last"></div>
+    <div class="field guest-email-field ${S.user?"hidden":""}"><label>Email <span style="font-weight:500;text-transform:none;color:var(--muted)">(optional)</span></label>
+      <input id="pemail" type="email" autocomplete="email" placeholder="For support &amp; syncing if you sign up later"></div>
     <div class="field"><label>Pickup / delivery time (optional)</label><input id="ptime" placeholder="ASAP"></div>
     ${extra}
     <div id="estbox"></div>
@@ -1888,7 +2019,7 @@ function openReview(body){
         if(pb)pb.textContent=ok?"Place order":"Insufficient balance";
       }else if(cryptoUsesNowpayments()){
         $("#paypanel").innerHTML=`<p class="payhint">Pay <strong>${money(customerCheckoutTotal())}</strong> with crypto via <strong>NOWPayments</strong> (many coins). We place your restaurant order after payment confirms.</p>
-          <p class="payhint" style="font-size:12px;color:var(--muted)">No extra placement fee for crypto.</p>`;
+          <p class="payhint" style="font-size:12px;color:var(--muted)">After payment, use <strong>Copy track link</strong> if you might leave — or find the order under <strong>Track order</strong> on this device.</p>`;
         if(pb)pb.textContent="Pay with crypto";
       }else{
         const addr=pc.crypto?.address||"";
@@ -1916,6 +2047,7 @@ function openReview(body){
     $("#placebtn").onclick=()=>{
       const nm=$("#pname").value.trim();
       if(!nm){toast("Add your name for the order",1);return}
+      const guestEmail=checkoutEmailFromForm();
       const p=collect();
       if(S.payMethod==="balance"){
         if(!S.user){toast("Sign in to use balance",1);openAuth("login");return}
@@ -1959,7 +2091,8 @@ function openReview(body){
             price_amount:customerCheckoutTotal(),
             woolix_payload:p,
             meta:{
-              customer_name:nm,zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
+              customer_name:nm,user_email:guestEmail||S.user?.email||"",
+              zip:S.zip,brand:S.brand?.slug,brand_name:S.brand?.name,
               store_name:S.store?.name,mode:S.mode,customer_total:money(customerCheckoutTotal()),
               items_summary:itemsSummary(),
             },
@@ -1972,13 +2105,13 @@ function openReview(body){
             total:customerCheckoutTotal(),fees:passThroughFees(),
             checkoutId:d.checkoutId||"",
           };
-          try{
-            sessionStorage.setItem("fr_np_checkout",JSON.stringify({
-              checkoutId:d.checkoutId,total:customerCheckoutTotal(),provider:"nowpayments",
-              invoiceUrl:d.invoiceUrl||"",
-              brandName:S.brand?.name||"",storeName:S.store?.name||"",zip:S.zip||"",
-            }));
-          }catch(_){}
+          const npStash={
+            checkoutId:d.checkoutId,total:customerCheckoutTotal(),provider:"nowpayments",
+            invoiceUrl:d.invoiceUrl||"",
+            brandName:S.brand?.name||"",storeName:S.store?.name||"",zip:S.zip||"",
+          };
+          syncNpCheckoutStash(npStash);
+          rememberPendingCrypto(d.checkoutId,npStash);
           location.href=d.invoiceUrl;
         }).catch(e=>{$("#placebtn").disabled=false;$("#placebtn").textContent="Pay with crypto";toast(e.message,1)});
         return;
@@ -2059,7 +2192,7 @@ function showNpRecoveryUi(box,checkoutId,stash,message,paid){
   const inv=stash?.invoiceUrl||"";
   box.innerHTML=`<div class="${paid?"big-ok":"big-bad"}">${paid?"Payment received":"Still confirming payment"}</div>
     <p class="sub">${esc(message)}</p>
-    <p class="payhint" style="font-size:12px">Reference ${ref}. Paid orders usually appear within 10 minutes — use <strong>Track order</strong> with your job ID when ready.</p>
+    <p class="payhint" style="font-size:12px">Payment reference ${ref} — open <strong>Track order</strong> → <strong>Crypto payment reference</strong> on any device.</p>
     <div class="btnrow">
       <button type="button" class="btn" id="npretry">Keep checking</button>
       <button type="button" class="btn ghost" id="nptrack">Track order</button>
@@ -2073,8 +2206,7 @@ function showNpRecoveryUi(box,checkoutId,stash,message,paid){
 function handleNpReturn(checkoutId){
   setStep(5);
   const box=$("#trackbox");
-  let stash=null;
-  try{stash=JSON.parse(sessionStorage.getItem("fr_np_checkout")||"null");}catch(_){}
+  let stash=loadNpCheckoutStash(checkoutId);
   if(!stash||stash.checkoutId!==checkoutId)stash={...(stash||{}),checkoutId};
   applyCryptoCheckoutStash(stash);
   showNpWaitingUi(box,checkoutId,stash);
@@ -2145,7 +2277,9 @@ function handleNpReturn(checkoutId){
     };
     try{sessionStorage.setItem("fr_last_crypto",JSON.stringify(S.lastPayment));}catch(_){}
     try{sessionStorage.removeItem("fr_np_checkout");}catch(_){}
-    history.replaceState({},"",location.pathname);
+    try{localStorage.removeItem(NP_CHECKOUT_LS_KEY);}catch(_){}
+    clearPendingCrypto(checkoutId);
+    history.replaceState({frStep:5,frJob:jobId},"",trackUrlForJob(jobId));
     toast("Payment received — preparing your order");
     startTrack(jobId);
   }
@@ -2203,7 +2337,9 @@ function renderReceipt(d){
       ${r.delivery_tracking_url?`<a class="btn" href="${esc(r.delivery_tracking_url)}" target="_blank" rel="noopener">Track courier</a>`:""}
       <button class="btn ghost" id="dlrec">Download receipt card</button>
       <button class="btn ghost" id="neworderbtn">New order</button>
-    </div>`;
+    </div>
+    ${trackLinkActionsHtml(S.job)}`;
+  bindTrackLinkButtons($("#trackbox"));
   $("#neworderbtn")?.addEventListener("click",()=>{clearActiveOrder();location.href=location.pathname});
   const dl=$("#dlrec");
   if(dl)dl.onclick=async()=>{
