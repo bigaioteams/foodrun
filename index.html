@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251231f">
+<link rel="stylesheet" href="foodrun.css?v=20260101a">
 </head>
 <body>
 
@@ -686,23 +686,116 @@ function normalizeMenuCosts(menu){
     return base>0?{...it,cost:base}:{...it};
   })};
 }
+function modifierGroupId(g){
+  const id=g?.id??g?.group_id??g?.modifier_group_id;
+  return id!=null&&id!==""?String(id):"";
+}
+function optionChoiceId(o){
+  if(o?.choice_id==null||o.choice_id==="")return null;
+  const n=Number(o.choice_id);
+  return Number.isFinite(n)&&Number.isSafeInteger(n)?n:null;
+}
+function optionStringId(o){
+  if(o?.option_id!=null&&String(o.option_id).trim()!=="")return String(o.option_id).trim();
+  return "";
+}
+function pushModifierSelection(sel,g,o,{parentOptionId=""}={}){
+  if(!sel||!g||!o)return;
+  if(!Array.isArray(sel.choice_ids))sel.choice_ids=[];
+  if(!Array.isArray(sel.choices))sel.choices=[];
+  const gid=modifierGroupId(g);
+  const optId=optionStringId(o);
+  const cid=optionChoiceId(o);
+  if(optId){
+    const row={option_id:optId};
+    if(gid)row.group_id=gid;
+    if(parentOptionId)row.parent_option_id=parentOptionId;
+    sel.choices.push(row);
+    return;
+  }
+  if(cid!=null){
+    sel.choice_ids.push(cid);
+    const row={choice_id:cid};
+    if(gid)row.group_id=gid;
+    if(parentOptionId)row.parent_option_id=parentOptionId;
+    sel.choices.push(row);
+  }
+}
+function walkModifierGroups(groups,fn,parentOptionId=""){
+  if(!Array.isArray(groups))return;
+  for(const g of groups){
+    fn(g,parentOptionId);
+    for(const o of g.options||g.choices||[]){
+      const sub=o.sub_groups||o.subgroups;
+      if(Array.isArray(sub)&&sub.length)walkModifierGroups(sub,fn,optionStringId(o)||"");
+    }
+  }
+}
+function allModifierGroupsFlat(groups){
+  const list=[];
+  walkModifierGroups(groups,(g)=>list.push(g));
+  return list;
+}
+function validateMandatoryModifiers(groups,sel){
+  if(!groups?.length)return null;
+  let err=null;
+  walkModifierGroups(groups,(g)=>{
+    if(err||!g.mandatory)return;
+    const min=Math.max(1,Number(g.min_selectable??g.min_choice_qty??1)||1);
+    const opts=g.options||g.choices||[];
+    const gid=modifierGroupId(g);
+    let n=0;
+    for(const o of opts){
+      const optId=optionStringId(o);
+      const cid=optionChoiceId(o);
+      if(optId&&(sel.choices||[]).some(c=>String(c.option_id)===optId&&(!gid||String(c.group_id||"")===gid)))n++;
+      else if(cid!=null&&((sel.choice_ids||[]).includes(cid)||(sel.choices||[]).some(c=>Number(c.choice_id)===cid)))n++;
+    }
+    if(n<min)err=g.description||g.name||"Pick a required option";
+  });
+  return err;
+}
+function modifierFetchMode(){return S.mode==="delivery"?"delivery":"carryout";}
+function modifierApiQuery(pid){
+  const q=new URLSearchParams({product_id:pid,store_id:String(S.store.id)});
+  if(S.mode==="delivery"||S.mode==="pickup"||S.mode==="curbside")q.set("mode",modifierFetchMode());
+  return q.toString();
+}
+function woolixItemFromCartLine(l){
+  const it={product_id:String(l.product_id),quantity:Math.max(1,Number(l.qty)||1)};
+  if(l.name)it.name=String(l.name);
+  const choice_ids=Array.isArray(l.choice_ids)?[...l.choice_ids]:[];
+  const choices=Array.isArray(l.choices)?[...l.choices]:[];
+  if(choice_ids.length)it.choice_ids=choice_ids;
+  if(choices.length){
+    const seen=new Set();
+    it.choices=choices.filter(c=>{
+      const k=JSON.stringify(c);
+      if(seen.has(k))return false;
+      seen.add(k);
+      return true;
+    });
+  }
+  return it;
+}
 function modifierAddForSelection(groups,sel){
   if(!groups?.length||!sel)return 0;
   let add=0;const seen=new Set();
   const bump=o=>{const p=optionUnitPrice(o);if(p>0)add+=p;};
+  const flat=allModifierGroupsFlat(groups);
   for(const id of sel.choice_ids||[]){
     const key=`c:${id}`;if(seen.has(key))continue;seen.add(key);
-    for(const g of groups){
-      const o=(g.options||g.choices||[]).find(x=>Number(x.choice_id??x.option_id)===Number(id));
+    for(const g of flat){
+      const o=(g.options||g.choices||[]).find(x=>optionChoiceId(x)===Number(id));
       if(o){bump(o);break;}
     }
   }
   for(const c of sel.choices||[]){
-    const oid=c.option_id??c.choice_id;
+    const oid=c.option_id!=null?String(c.option_id):c.choice_id!=null?String(c.choice_id):"";
     const key=`o:${oid}:${c.group_id??""}`;
-    if(oid==null||seen.has(key))continue;seen.add(key);
-    for(const g of groups){
-      const o=(g.options||g.choices||[]).find(x=>String(x.option_id??x.choice_id)===String(oid));
+    if(!oid||seen.has(key))continue;seen.add(key);
+    for(const g of flat){
+      const o=(g.options||g.choices||[]).find(x=>optionStringId(x)===oid||String(optionChoiceId(x))===oid);
       if(o){bump(o);break;}
     }
   }
@@ -1238,7 +1331,12 @@ function refreshCheckoutSheetTotals(){
   const tot=$("#paytotal");if(tot)tot.textContent=money(customerCheckoutTotal());
   syncCardFieldUI(brandCartInfo());
 }
-function itemsSummary(){return S.cart.map(l=>`${l.qty}× ${l.name}`).join(", ")}
+function itemsSummary(){
+  return S.cart.map(l=>{
+    const mods=l.labels?.length?` (${l.labels.join("; ")})`:"";
+    return `${l.qty}× ${l.name}${mods}`;
+  }).join(", ");
+}
 async function copyText(t,okMsg){
   const s=String(t??"");
   const okToast=()=>toast(okMsg||"Copied");
@@ -1804,39 +1902,78 @@ function addToCart(btn){
   const run=groups=>{btn.disabled=false;btn.classList.remove("busy");btn.classList.add("done");btn.textContent="✓";
     setTimeout(()=>{btn.classList.remove("done");btn.textContent="+";},700);
     applyModifiers(it,groups||[]);};
-  if(S.modCache[key]!=null){run(S.modCache[key]);return}
-  api(`/${S.brand.slug}/api/v1/modifiers?product_id=${encodeURIComponent(pid)}&store_id=${encodeURIComponent(S.store.id)}`)
+  const cacheKey=key+":"+modifierFetchMode();
+  if(S.modCache[cacheKey]!=null){run(S.modCache[cacheKey]);return}
+  api(`/${S.brand.slug}/api/v1/modifiers?${modifierApiQuery(pid)}`)
     .then(d=>{
       const groups=(d&&(d.groups||d.modifier_groups))||[];
-      S.modCache[key]=groups;run(groups);
+      S.modCache[cacheKey]=groups;run(groups);
     })
-    .catch(()=>{S.modCache[key]=[];run([])});
+    .catch(()=>{S.modCache[cacheKey]=[];run([])});
 }
-function applyModifiers(it,groups){
-  if(!groups.length){pushLine(it,{},[],[]);toast(it.name+" added");return}
-  let html=`<h3>${esc(it.name)}</h3><p class="sub" style="margin:2px 0 6px">${money(menuPriceOf(it))} · choose options</p>`;
+const MOD_GROUP_REF={};
+let modGroupSeq=0;
+function renderModifierGroupsHtml(groups,parentOptionId="",nameKey="modg"){
+  let html="";
   groups.forEach((g,gi)=>{
     const opts=g.options||g.choices||[];
     const maxN=Number(g.max_selectable||g.max_choice_qty||1);
+    const gid=modGroupSeq++;
+    MOD_GROUP_REF[gid]=g;
     html+=`<div class="grp"><div class="gname">${esc(g.description||g.name||("Options"))} ${g.mandatory?"<small>required</small>":`<small>up to ${maxN}</small>`}</div>`;
-    opts.forEach(o=>{
-      const id=o.choice_id!=null?o.choice_id:o.option_id;
-      html+=`<label class="opt"><input type="${maxN===1?"radio":"checkbox"}" name="g${gi}" value="${gi}:${esc(id)}">
+    opts.forEach((o,oi)=>{
+      const id=optionStringId(o)||(optionChoiceId(o)!=null?String(optionChoiceId(o)):"");
+      const inpId=`modinp-${gid}-${oi}`;
+      html+=`<label class="opt"><input type="${maxN===1?"radio":"checkbox"}" name="${nameKey}${gid}" id="${inpId}" data-gid="${gid}" data-oid="${oi}" data-parent-opt="${esc(parentOptionId)}">
         <span>${esc(o.label||o.name||id)}${optionUnitPrice(o)>0?` <small>(${money(optionUnitPrice(o))})</small>`:""}</span></label>`;
+      const sub=o.sub_groups||o.subgroups;
+      if(Array.isArray(sub)&&sub.length){
+        html+=`<div class="subgrp" data-subfor="${inpId}" hidden>${renderModifierGroupsHtml(sub,optionStringId(o)||"",nameKey+gid+"s")}</div>`;
+      }
     });
     html+="</div>";
   });
+  return html;
+}
+function bindModifierSubgroups(root){
+  root?.querySelectorAll(".opt input[data-gid]").forEach(inp=>{
+    inp.addEventListener("change",()=>{
+      const row=inp.closest(".grp");
+      const sub=row?.querySelector(`:scope > .subgrp[data-subfor="${inp.id}"]`);
+      if(!sub)return;
+      if(inp.type==="radio"){
+        row.querySelectorAll(":scope > .subgrp[data-subfor]").forEach(el=>{if(el!==sub)el.hidden=true;});
+      }
+      sub.hidden=!inp.checked;
+    });
+  });
+}
+function selectionFromModifierSheet(root){
+  const sel={choice_ids:[],choices:[]},labels=[];
+  root.querySelectorAll(".opt input[data-gid]:checked").forEach(inp=>{
+    if(inp.closest(".subgrp[hidden]"))return;
+    const g=MOD_GROUP_REF[Number(inp.dataset.gid)];
+    if(!g)return;
+    const o=(g.options||g.choices||[])[Number(inp.dataset.oid)];
+    if(!o)return;
+    labels.push(o.label||o.name||inp.dataset.oid);
+    pushModifierSelection(sel,g,o,{parentOptionId:inp.dataset.parentOpt||""});
+  });
+  return {sel,labels};
+}
+function applyModifiers(it,groups){
+  if(!groups.length){pushLine(it,{},[],[]);toast(it.name+" added");return}
+  modGroupSeq=0;
+  Object.keys(MOD_GROUP_REF).forEach(k=>delete MOD_GROUP_REF[k]);
+  let html=`<h3>${esc(it.name)}</h3><p class="sub" style="margin:2px 0 6px">${money(menuPriceOf(it))} · choose options</p>`;
+  html+=renderModifierGroupsHtml(groups);
   html+=`<button class="btn" id="modadd" style="width:100%">Add to cart</button>`;
   sheet(html,()=>{
+    bindModifierSubgroups($("#sheet"));
     $("#modadd").onclick=()=>{
-      const sel={choice_ids:[],choices:[]},labels=[];
-      $("#sheet").querySelectorAll(".opt input:checked").forEach(inp=>{
-        const [gi,id]=inp.value.split(":");const g=groups[+gi];
-        const o=(g.options||g.choices||[]).find(x=>String(x.choice_id??x.option_id)===id);
-        labels.push(o?(o.label||o.name):id);
-        if(String(id).match(/^\d+$/))sel.choice_ids.push(Number(id));
-        else sel.choices.push({option_id:String(id),group_id:g.id});
-      });
+      const {sel,labels}=selectionFromModifierSheet($("#sheet"));
+      const req=validateMandatoryModifiers(groups,sel);
+      if(req){toast(req,1);return;}
       pushLine(it,sel,labels,groups);closeSheet();toast(it.name+" added");
     };
   });
@@ -1861,7 +1998,7 @@ function refreshCartLinePricing(line){
   if(!line||!S.brand||!S.menu)return;
   const it=findItem(line.product_id);
   if(!it)return;
-  const groups=S.modCache[S.brand.slug+":"+line.product_id];
+  const groups=S.modCache[S.brand.slug+":"+line.product_id+":"+modifierFetchMode()];
   const sel={choice_ids:line.choice_ids||[],choices:line.choices||[]};
   const base=itemBaseCost(it);
   const unit=round2(base+modifierAddForSelection(groups||[],sel));
@@ -1879,7 +2016,7 @@ function renderCart(){
   if(b.curbside)modes.push(["curbside","Curbside"]);
   else{modes.push(["pickup","Pickup"]);if(canDel)modes.push(["delivery","Delivery"]);}
   $("#modetoggle").innerHTML=modes.map(([m,l])=>`<button data-m="${m}" class="${S.mode===m?"on":""}">${l}</button>`).join("");
-  $("#modetoggle").querySelectorAll("button").forEach(x=>x.onclick=()=>{S.mode=x.dataset.m;renderCart()});
+  $("#modetoggle").querySelectorAll("button").forEach(x=>x.onclick=()=>{S.mode=x.dataset.m;S.modCache={};renderCart()});
 
   // lines
   const qtyTotal=S.cart.reduce((a,l)=>a+l.qty,0);
@@ -1925,12 +2062,7 @@ function renderCart(){
 $("#reviewbtn").onclick=()=>{
   const b=brandCartInfo();
   if(b?.orderingPaused){toast("This chain can't be ordered right now.",1);return}
-  const items=S.cart.map(l=>{
-    const it={product_id:l.product_id,name:l.name,quantity:l.qty};
-    if(l.choice_ids&&l.choice_ids.length)it.choice_ids=l.choice_ids;
-    if(l.choices&&l.choices.length)it.choices=l.choices;
-    return it;
-  });
+  const items=S.cart.map(woolixItemFromCartLine);
   const body={brand:b.slug,store_id:String(S.store.id),items};
   if(S.mode==="delivery"){
     body.delivery_address={}; body.phone="";

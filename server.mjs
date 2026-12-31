@@ -24,6 +24,7 @@ import {
   woolixPayloadBrand,
 } from "./lib/food-brand-guard.mjs";
 import { isPlacedFoodStatus, normalizeWoolixStatus } from "./lib/woolix-status.mjs";
+import { normalizeWoolixOrderPayload } from "./lib/cart-modifiers.mjs";
 import {
   customerPriceForOffer,
   extractCvsCoupons,
@@ -433,11 +434,12 @@ function requireSessionUser(req, res) {
 
 async function placeWoolixOrder(payload) {
   if (!API_KEY) throw new Error("FOODRUN_API_KEY is not set on the server.");
-  assertWoolixPayloadOrderable(payload);
+  const body = normalizeWoolixOrderPayload(payload);
+  assertWoolixPayloadOrderable(body);
   const upstream = await fetch(`${API_BASE}/food/api/v1/orders`, {
     method: "POST",
     headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
   const data = await upstream.json().catch(() => ({}));
   if (!upstream.ok) throw new Error(data.error || data.message || "Woolix order failed");
@@ -869,7 +871,7 @@ app.post("/api/payments/nowpayments/checkout", async (req, res) => {
   }
   const body = req.body || {};
   const priceAmount = Number(body.price_amount);
-  const woolixPayload = body.woolix_payload;
+  const woolixPayload = normalizeWoolixOrderPayload(body.woolix_payload);
   if (!woolixPayload || typeof woolixPayload !== "object") {
     res.status(400).json({ error: "woolix_payload required" });
     return;
@@ -1438,7 +1440,7 @@ app.post("/api/orders/pay-balance", async (req, res) => {
   const user = requireSessionUser(req, res);
   if (!user) return;
   const body = req.body || {};
-  const woolixPayload = body.woolix_payload;
+  const woolixPayload = normalizeWoolixOrderPayload(body.woolix_payload);
   if (!woolixPayload || typeof woolixPayload !== "object") {
     res.status(400).json({ error: "woolix_payload required" });
     return;
