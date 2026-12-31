@@ -110,6 +110,7 @@
           <button type="button" data-bf="active">Active</button>
           <button type="button" data-bf="paused">Paused</button>
         </div>
+        <button type="button" class="btn ghost" id="copyactivebrands" title="Copy every Woolix-active chain (name, slug, fulfillment, max cart)">Copy all active</button>
       </div>
       <div id="brandlist" class="admin-table-wrap"></div>
     </div>
@@ -264,6 +265,22 @@ function fulfillLabel(f){
   if(!a.length)return "—";
   return a.map(x=>x==="pickup"?"Pickup":x==="delivery"?"Delivery":x==="curbside"?"Curbside":x).join(", ");
 }
+function activeBrandsClipboardText(){
+  const active=adminBrandsCache.filter(b=>b.woolix_status==="active")
+    .sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const lines=active.map(b=>{
+    const max=b.max!=null?` · max $${b.max}`:"";
+    return `${b.name} · ${b.slug} · ${fulfillLabel(b.fulfill)}${max}`;
+  });
+  return `FoodRun active restaurant chains (${active.length})\n`+lines.join("\n");
+}
+function syncCopyActiveBrandsBtn(){
+  const btn=$("#copyactivebrands");
+  if(!btn)return;
+  const n=adminBrandsCache.filter(b=>b.woolix_status==="active").length;
+  btn.disabled=!n;
+  btn.title=n?`Copy ${n} Woolix-active chains`:"Load the list first";
+}
 
 function renderBrandAdminTable(){
   const rows=adminBrandsCache.filter(b=>!brandListFilter||b.woolix_status===brandListFilter);
@@ -309,9 +326,15 @@ async function loadBrandAdmin(){
       :"Not synced yet — click Sync (also runs on server boot)";
     $("#brandsummary").innerHTML=`<strong>${s.active??"—"} active</strong> · <strong>${s.paused??"—"} paused</strong> · ${s.total??adminBrandsCache.length} Food Pickup chains (Woolix OpenAPI)`;
     renderBrandAdminTable();
+    syncCopyActiveBrandsBtn();
   }catch(e){toast(e.message)}
 }
 
+$("#copyactivebrands")?.addEventListener("click",()=>{
+  const n=adminBrandsCache.filter(b=>b.woolix_status==="active").length;
+  if(!n){toast("No active chains loaded",1);return;}
+  void copyText(activeBrandsClipboardText(),`Copied ${n} active chain${n===1?"":"s"}`);
+});
 $("#brandfilt")?.addEventListener("click",e=>{
   const b=e.target.closest("button[data-bf]");if(!b)return;
   brandListFilter=b.dataset.bf||"";
