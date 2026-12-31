@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20251231d">
+<link rel="stylesheet" href="foodrun.css?v=20251231e">
 </head>
 <body>
 
@@ -329,9 +329,14 @@ function buildClientLogRow(status,extra){
     ...extra,
   };
 }
-function orderStatusLabel(st){
-  const m={confirmed:"Confirmed",queued:"Preparing",awaiting_crypto:"Awaiting crypto payment",crypto_paid:"Crypto paid · placing order",failed:"Failed"};
-  return m[st]||st||"—";
+function orderIsPlacedStatus(st,order){
+  const s=String(st||"").toLowerCase();
+  return s==="placed"||(s==="queued"&&Boolean(order?.job_id));
+}
+function orderStatusLabel(st,order){
+  if(orderIsPlacedStatus(st,order))return "Order placed";
+  const m={confirmed:"Confirmed",queued:"Placing order",placed:"Order placed",awaiting_crypto:"Awaiting crypto payment",crypto_paid:"Paid · placing order",failed:"Failed"};
+  return m[String(st||"").toLowerCase()]||st||"—";
 }
 function orderDetailRows(live,order){
   const r=live?.receipt||{};
@@ -353,8 +358,8 @@ function orderDetailPanelHtml(payload){
   const live={status:payload.status,receipt:payload.receipt||{},job_id:payload.job_id,error:payload.error};
   const st=String(payload.status||order.status||"").toLowerCase();
   const rows=orderDetailRows(live,order);
-  rows.forEach((row,i)=>{if(row[0]==="Status")rows[i]=["Status",orderStatusLabel(st)];});
-  const queuedNote=st==="queued"?`<p class="payhint" style="margin:0 0 12px">Preparing — with the restaurant. Confirmation image appears when status is <strong>confirmed</strong>.</p>`:"";
+  rows.forEach((row,i)=>{if(row[0]==="Status")rows[i]=["Status",orderStatusLabel(st,order)];});
+  const placedNote=orderIsPlacedStatus(st,order)?`<p class="payhint good" style="margin:0 0 12px">Your order is <strong>placed</strong> with the restaurant. Payment is complete — confirmation appears when status is <strong>Confirmed</strong>.</p>`:"";
   const failedNote=st==="failed"?`<p class="payhint warn" style="margin:0 0 12px">This order did not complete.${live?.error||order.error?` ${esc(live?.error||order.error)}`:""}</p>`:"";
   const receiptBlock=st==="confirmed"?`
     <div class="receipt" id="ordreceiptimg-wrap">
@@ -362,7 +367,7 @@ function orderDetailPanelHtml(payload){
       <img id="ordreceiptimg" alt="Order confirmation" style="max-width:100%;border-radius:12px;border:1px solid var(--line)">
     </div>
 `:"";
-  return `${queuedNote}${failedNote}
+  return `${placedNote}${failedNote}
     <div class="receipt">${rows.map(([k,v])=>`<div class="r"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")}</div>
     ${receiptBlock}
     <div class="btnrow" style="margin-top:12px">
@@ -484,8 +489,8 @@ function openOrderHistory(){
           return `<button type="button" class="orderhist-row" data-job="${esc(o.job_id||"")}">
             <span class="orderhist-when">${esc(when)}</span>
             <strong>${esc(o.brand_name||o.brand||"Order")}</strong>
-            <span class="orderhist-meta">${esc(o.store_name||"")} · ${esc(orderStatusLabel(st))}${o.customer_total?` · ${esc(o.customer_total)}`:""}</span>
-            <span class="badge ${cls}">${esc(st==="queued"?"preparing":st)}</span>
+            <span class="orderhist-meta">${esc(o.store_name||"")} · ${esc(orderStatusLabel(st,o))}${o.customer_total?` · ${esc(o.customer_total)}`:""}</span>
+            <span class="badge ${cls}">${esc(orderStatusLabel(st,o))}</span>
             ${o.job_id?`<span class="orderhist-meta" style="margin-top:6px">${isCvs?"Tap to view ExtraCare coupons &amp; barcode":"Tap for details &amp; confirmation"}</span>`:""}
           </button>`;
         }).join("");
@@ -498,7 +503,7 @@ function openOrderHistory(){
         });
     };
     const guest=loadGuestOrders().map(g=>({
-      job_id:g.jobId,logged_at:new Date(g.savedAt).toISOString(),status:g.status||"queued",
+      job_id:g.jobId,logged_at:new Date(g.savedAt).toISOString(),status:g.status||"placed",
       brand_name:g.brandName,store_name:g.storeName,customer_total:g.customer_total,_local:true,
     }));
     if(S.user){
@@ -889,7 +894,8 @@ function showTrackPollingUi(){
     ?`<p class="sub payhint good">Charged ${money(lp.charged)} from your balance · ${money(lp.balanceAfter!=null?lp.balanceAfter:S.user?.balance)} left</p>`:"";
   $("#trackbox").innerHTML=`
     <div class="backbar"><button type="button" class="back" id="trackhome">← Keep shopping later</button></div>
-    <h2>Placing your order…</h2>${pend}<p class="sub">Job <code>${esc(S.job)}</code> · hang tight.</p><div class="spin"></div>`;
+    <h2>Order placed</h2>${pend}<p class="sub">Payment complete · waiting for restaurant confirmation.</p>
+    <p class="payhint" style="font-size:12px;margin:8px 0 0">Job <code>${esc(S.job)}</code></p><div class="spin"></div>`;
   $("#trackhome")?.addEventListener("click",()=>setStep(1,{skipHistory:false}));
 }
 async function bootRestore(){
@@ -2011,9 +2017,9 @@ function startTrack(jobId){
   rememberGuestOrder(jobId,{
     brandName:S.brand?.name,storeName:S.store?.name,
     customer_total:loggedCustomerTotal(),
-    status:"queued",
+    status:"placed",
   });
-  logOrder(buildClientLogRow("queued"));
+  logOrder(buildClientLogRow("placed"));
   saveActiveOrder("polling");
   setStep(5);
   showTrackPollingUi();

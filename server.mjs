@@ -23,7 +23,7 @@ import {
   proxyPathBrandSlug,
   woolixPayloadBrand,
 } from "./lib/food-brand-guard.mjs";
-import { normalizeWoolixStatus } from "./lib/woolix-status.mjs";
+import { isPlacedFoodStatus, normalizeWoolixStatus } from "./lib/woolix-status.mjs";
 import {
   customerPriceForOffer,
   extractCvsCoupons,
@@ -261,7 +261,7 @@ function persistQueuedCryptoOrder(pending, jobId) {
         ? moneyUsd(Number(pending.price_amount))
         : "";
   persistPendingCheckoutOrder(pending, {
-    status: "queued",
+    status: "placed",
     job_id: jobId,
     customer_total: paid,
     crypto_amount_usd: pending.price_amount ?? null,
@@ -661,7 +661,9 @@ function syncLoggedOrderFromWoolix(jobId, woolixBody) {
   let logStatus = logged.status;
   if (norm === "confirmed") logStatus = "confirmed";
   else if (norm === "failed") logStatus = "failed";
-  else if (norm === "queued" && logStatus !== "confirmed" && logStatus !== "failed") logStatus = "queued";
+  else if (norm === "placed" && logStatus !== "confirmed" && logStatus !== "failed") logStatus = "placed";
+  else if (norm === "queued" && logStatus !== "confirmed" && logStatus !== "failed")
+    logStatus = logged.job_id ? "placed" : "queued";
   const r = woolixBody.receipt || {};
   const items = Array.isArray(r.items) ? r.items.join(", ") : "";
   return upsertOrder(DATA_DIR, {
@@ -1004,7 +1006,7 @@ app.post("/api/payments/nowpayments/ipn", async (req, res) => {
     if (updated) {
       const ipnStatus = isPaidStatus(paymentStatus)
         ? updated.job_id
-          ? "queued"
+          ? "placed"
           : "crypto_paid"
         : "awaiting_crypto";
       persistPendingCheckoutOrder(updated, {
@@ -1320,7 +1322,10 @@ app.post("/api/orders/log", (req, res) => {
     id: randomUUID(),
     logged_at: new Date().toISOString(),
     job_id: String(body.job_id),
-    status: body.status || "confirmed",
+    status:
+      body.status === "queued" && body.job_id
+        ? "placed"
+        : body.status || "confirmed",
     zip: body.zip || "",
     brand: body.brand || "",
     brand_name: body.brand_name || "",
@@ -1460,7 +1465,7 @@ app.post("/api/orders/pay-balance", async (req, res) => {
       id: randomUUID(),
       logged_at: new Date().toISOString(),
       job_id: placed.job_id,
-      status: "queued",
+      status: "placed",
       zip: body.zip || "",
       brand: body.brand || "",
       brand_name: body.brand_name || "",
@@ -1616,13 +1621,13 @@ app.post("/api/admin/crypto/confirm", async (req, res) => {
 
   if (p.job_id) {
     const payNote = forcePlace ? `admin override (${st})` : st;
-    persistPendingCheckoutOrder(p, { status: "queued", job_id: p.job_id, crypto_payment_status: payNote });
+    persistPendingCheckoutOrder(p, { status: "placed", job_id: p.job_id, crypto_payment_status: payNote });
     res.json({
       ok: true,
       outcome: "already_placed",
       message: payable
         ? `Queued = order is with the restaurant (Woolix job ${p.job_id}).${forcePlace ? " Payment overridden by admin." : ` Crypto: ${st}.`}`
-        : `Order already queued (job ${p.job_id}). NOWPayments status: ${st}.`,
+        : `Order already placed (job ${p.job_id}). NOWPayments status: ${st}.`,
       job_id: p.job_id,
       payment_status: st,
       checkout_id: checkoutId,
@@ -1659,7 +1664,7 @@ app.post("/api/admin/crypto/confirm", async (req, res) => {
     });
     if (result.ok && result.job_id) {
       p = findPending(DATA_DIR, checkoutId);
-      persistPendingCheckoutOrder(p, { status: "queued", job_id: result.job_id });
+      persistPendingCheckoutOrder(p, { status: "placed", job_id: result.job_id });
       res.json({
         ok: true,
         outcome: "placed",
@@ -1697,7 +1702,7 @@ app.get("/api/admin/orders", (req, res) => {
   for (const p of readPending(DATA_DIR)) {
     const cid = String(p.id || "");
     const ix = cid ? list.findIndex((o) => String(o.crypto_checkout_id || "") === cid) : -1;
-  const rowStatus = p.job_id ? "queued" : isPaidStatus(p.payment_status) ? "crypto_paid" : "awaiting_crypto";
+  const rowStatus = p.job_id ? "placed" : isPaidStatus(p.payment_status) ? "crypto_paid" : "awaiting_crypto";
     const fresh = buildOrderFromPending(p, {
       logged_at: p.created_at || new Date().toISOString(),
       status: rowStatus,
@@ -1708,7 +1713,9 @@ app.get("/api/admin/orders", (req, res) => {
     else list.push(fresh);
   }
   list.sort((a, b) => String(b.logged_at || "").localeCompare(String(a.logged_at || "")));
-  if (q) list = list.filter((o) => o.status === q);
+  if (q === "placed")
+    list = list.filter((o) => isPlacedFoodStatus(o.status, o));
+  else if (q) list = list.filter((o) => o.status === q);
   const limit = Math.min(500, Number(req.query.limit) || 100);
   res.json({ orders: list.slice(0, limit), total: list.length });
 });

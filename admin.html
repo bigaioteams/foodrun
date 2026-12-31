@@ -59,12 +59,12 @@
     <div class="admin-panel">
       <h3>Orders</h3>
       <p class="lede">Filter by status; Woolix credit cost uses $0.25/credit.
-        <strong>queued</strong> = sent to the restaurant, waiting on them (not “in line for payment”).
-        <strong>confirmed</strong> = restaurant accepted.
+        <strong>Placed</strong> = paid and sent to the restaurant (waiting on their confirmation, not payment queue).
+        <strong>Confirmed</strong> = restaurant accepted.
         Use <strong>Confirm &amp; place</strong> / <strong>Confirm payment</strong> when NOWPayments is slow (<code>partially_paid</code>, etc.).</p>
       <div class="admin-toolbar">
         <select id="filt" aria-label="Order status">
-          <option value="">All statuses</option><option value="confirmed">Confirmed</option><option value="queued">Queued</option>
+          <option value="">All statuses</option><option value="confirmed">Confirmed</option><option value="placed">Placed</option>
           <option value="crypto_paid">Crypto paid</option><option value="awaiting_crypto">Awaiting crypto</option><option value="failed">Failed</option>
         </select>
         <button type="button" class="btn ghost" id="reford">Refresh</button>
@@ -471,11 +471,16 @@ function npFullyPaid(st){
   const s=String(st||"").toLowerCase();
   return s==="finished"||s==="confirmed";
 }
+function orderIsPlaced(o){
+  const st=String(o?.status||"").toLowerCase();
+  return st==="placed"||(st==="queued"&&Boolean(o?.job_id));
+}
 function cryptoNeedsAdminAction(o){
   const cid=o.crypto_checkout_id;
   if(!cid||o.status==="confirmed"||o.status==="failed")return false;
   const np=String(o.crypto_payment_status||"").toLowerCase();
-  if(o.job_id&&o.status==="queued"&&npFullyPaid(np))return false;
+  if(orderIsPlaced(o)&&npFullyPaid(np))return false;
+  if(orderIsPlaced(o)&&o.payment_method!=="crypto")return false;
   if(!o.job_id)return true;
   if(o.status==="awaiting_crypto"||o.status==="crypto_paid")return true;
   if(np&&!npFullyPaid(np))return true;
@@ -485,15 +490,18 @@ function adminOrderStatusLabel(o){
   const np=String(o.crypto_payment_status||"").toLowerCase();
   const paid=npFullyPaid(np);
   const st=String(o.status||"");
-  if(st==="queued"&&paid)return "Paid · preparing";
-  if(st==="crypto_paid"||(st==="awaiting_crypto"&&paid))return "Paid · placing order";
+  if(orderIsPlaced(o))return paid&&o.payment_method==="crypto"?"Paid · placed":"Placed";
+  if(st==="crypto_paid"||(st==="awaiting_crypto"&&paid))return "Paid · placing";
   if(st==="awaiting_crypto")return "Awaiting crypto";
-  if(st==="queued")return "Preparing";
+  if(st==="queued")return "Placing";
+  if(st==="confirmed")return "Confirmed";
+  if(st==="failed")return "Failed";
   return st;
 }
 function adminOrderStatusBadge(o){
   const st=String(o.status||"");
   const np=String(o.crypto_payment_status||"").toLowerCase();
+  if(orderIsPlaced(o))return "ok";
   if(npFullyPaid(np)&&st!=="confirmed"&&st!=="failed")return "ok";
   if(st==="confirmed")return "ok";
   if(st==="failed")return "fail";
@@ -534,8 +542,8 @@ function adminDetailRows(d){
   const o=d.order||{};
   const r=live.receipt||{};
   return [
-    ["Live status",live.status||"—"],
-    ["Logged status",o.status||"—"],
+    ["Live status",adminOrderStatusLabel({...o,status:live.status,job_id:d.job_id||o.job_id})],
+    ["Logged status",adminOrderStatusLabel(o)],
     ["Restaurant",r.vendor_name||o.brand_name],
     ["Store",r.store_address||o.store_name],
     ["Customer",o.user_email||o.customer_name||r.customer_name],
@@ -636,9 +644,9 @@ async function adminOrderDetails(jobId){
       return;
     }
     const rows=adminDetailRows(d);
-    const queued=st==="queued"?`<p class="lede" style="margin:0 0 12px">Queued = with the restaurant. Confirmation image loads when live status is <strong>confirmed</strong>.</p>`:"";
+    const placed=st==="placed"||st==="queued"?`<p class="lede" style="margin:0 0 12px">Order is <strong>placed</strong> with the restaurant. Confirmation image loads when status is <strong>Confirmed</strong>.</p>`:"";
     const img=st==="confirmed"?`<div id="admreceiptwrap" style="margin-top:12px"><p style="font-size:12px;color:var(--dim);margin:0 0 8px">Confirmation image</p><img id="admreceipt" alt="Receipt" style="max-width:100%;border-radius:10px;border:1px solid var(--line)"></div>`:"";
-    const html=`<h3>Order details</h3>${queued}
+    const html=`<h3>Order details</h3>${placed}
       <div class="admin-table-wrap" style="margin:12px 0"><table class="admin-table"><tbody>
       ${rows.map(([k,v])=>`<tr><td style="color:var(--dim);width:38%">${esc(k)}</td><td><strong>${esc(v)}</strong></td></tr>`).join("")}
       </tbody></table></div>${img}
