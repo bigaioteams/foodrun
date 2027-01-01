@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=orders-fit1">
+<link rel="stylesheet" href="foodrun.css?v=orders-fit2">
 </head>
 <body class="admin-body">
 
@@ -429,6 +429,15 @@ $("#syncbr").onclick=async()=>{
 };
 
 function fmtDt(s){if(!s)return"—";try{return new Date(s).toLocaleString()}catch{return s}}
+function fmtDtAdmin(s){
+  if(!s)return"—";
+  try{
+    const d=new Date(s);
+    const date=d.toLocaleDateString(undefined,{month:"numeric",day:"numeric",year:"2-digit"});
+    const time=d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
+    return `<span class="when-d">${esc(date)}</span><span class="when-t">${esc(time)}</span>`;
+  }catch{return esc(String(s))}
+}
 
 $("#gotousers").onclick=()=>$("#tabs button[data-tab='users']")?.click();
 
@@ -618,8 +627,8 @@ function orderTable(rows){
     const cr=creditsDisplay(o);
     const crEst=!Number(o.credits_used)&&String(cr).startsWith("~");
     return `<tr>
-    <td class="admin-td-when">${fmtDt(o.logged_at)}</td>
-    <td><span class="badge ${badge}">${esc(stLabel)}</span></td>
+    <td class="admin-td-when">${fmtDtAdmin(o.logged_at)}</td>
+    <td class="admin-td-st"><span class="badge ${badge}">${esc(stLabel)}</span></td>
     <td><strong>${esc(cr)}</strong>${crEst?`<span class="admin-td-meta">Est. from API sub</span>`:""}${o.credits_remaining!=null&&o.credits_remaining!==""?`<span class="admin-td-meta">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
     <td>${cost!=null?`<strong>${moneyNum(cost)}</strong><span class="admin-td-meta">${esc(cr)} cr × $${Number(adminCreditUsd).toFixed(2)}</span>`:"<strong>—</strong>"}</td>
     <td><strong>${esc(adminCustomerPaid(o))}</strong></td>

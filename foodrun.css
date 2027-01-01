@@ -766,6 +766,8 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
   line-height: 1.35;
   overflow-wrap: anywhere;
   word-break: break-word;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .admin-table-orders td strong { font-weight: 700; }
 .admin-table-orders .admin-td-meta {
@@ -777,21 +779,33 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
   max-width: none;
 }
 .admin-table-orders .admin-td-when {
-  white-space: nowrap;
-  font-size: 11px;
+  white-space: normal;
+  font-size: 10px;
+  line-height: 1.25;
 }
-.admin-table-orders .col-when { width: 8.5%; }
-.admin-table-orders .col-st { width: 7.5%; }
-.admin-table-orders .col-cr { width: 4.5%; }
-.admin-table-orders .col-cost { width: 7%; }
-.admin-table-orders .col-paid { width: 6%; }
-.admin-table-orders .col-profit { width: 5.5%; }
-.admin-table-orders .col-api { width: 6%; }
-.admin-table-orders .col-store { width: 14%; }
-.admin-table-orders .col-pay { width: 7%; }
-.admin-table-orders .col-user { width: 12%; }
-.admin-table-orders .col-act { width: 11%; }
-.admin-table-orders .badge { font-size: 9px; padding: 3px 7px; letter-spacing: 0.02em; }
+.admin-table-orders .admin-td-when .when-d,
+.admin-table-orders .admin-td-when .when-t {
+  display: block;
+}
+.admin-table-orders .admin-td-when .when-t { color: var(--dim); font-weight: 600; margin-top: 2px; }
+.admin-table-orders .admin-td-st .badge {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: center;
+}
+.admin-table-orders .col-when { width: 10%; }
+.admin-table-orders .col-st { width: 10%; }
+.admin-table-orders .col-cr { width: 5%; }
+.admin-table-orders .col-cost { width: 8%; }
+.admin-table-orders .col-paid { width: 7%; }
+.admin-table-orders .col-profit { width: 6%; }
+.admin-table-orders .col-api { width: 5%; }
+.admin-table-orders .col-store { width: 13%; }
+.admin-table-orders .col-pay { width: 6%; }
+.admin-table-orders .col-user { width: 11%; }
+.admin-table-orders .col-act { width: 9%; }
+.admin-table-orders .badge { font-size: 9px; padding: 4px 6px; letter-spacing: 0.02em; line-height: 1.25; }
 .admin-table-orders .admin-td-user {
   font-size: 11px;
   line-height: 1.3;
