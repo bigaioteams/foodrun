@@ -106,6 +106,7 @@ import { summarizeWoolixFromOrders, woolixCreditUsdRate } from "./lib/woolix-sum
 import { summarizeBusinessFromOrders } from "./lib/business-summary.mjs";
 import {
   foodOrderStatusForCustomer,
+  customerFacingMessage,
   foodOrderErrorForCustomer,
   publicLoggedOrder,
 } from "./lib/customer-order-api.mjs";
@@ -1306,7 +1307,7 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
   const receiptUrl =
     woolix.data?.receipt?.receipt_url || woolix.data?.receipt_url || logged?.receipt_url || "";
   res.status(502).json({
-    error: "Confirmation image not available from Woolix yet.",
+    error: customerFacingMessage("", "Confirmation image is not available yet."),
     receipt_url: receiptUrl,
   });
 });
@@ -1314,7 +1315,10 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
 app.get("/api/cvs/offers", async (_req, res) => {
   const woolix = await fetchCvsOffersUpstream();
   if (!woolix.ok) {
-    res.status(woolix.status === 503 ? 503 : 502).json({ error: woolix.error || "Could not load CVS offers" });
+    const code = woolix.status === 503 ? 503 : 502;
+    res
+      .status(code)
+      .json({ error: customerFacingMessage(woolix.error, "Could not load CVS coupons right now.") });
     return;
   }
   const cvsCfg = mergeCvsConfig(readStoreConfig().cvs);
@@ -1369,7 +1373,7 @@ app.post("/api/cvs/purchase", async (req, res) => {
   const unit = customerPriceForOffer(row, cvsCfg);
   const total = roundPrice(unit * qty);
   if (total <= 0) {
-    res.status(400).json({ error: "Invalid customer price — check CVS pricing in admin." });
+    res.status(400).json({ error: "This item is not available for purchase right now." });
     return;
   }
   let deducted = false;
@@ -1425,7 +1429,10 @@ app.post("/api/cvs/purchase", async (req, res) => {
       }
     }
     const code = e.message === "Insufficient balance." ? 402 : e.status || 502;
-    res.status(code).json({ error: e.message || "CVS purchase failed", code: e.code || null });
+    res.status(code).json({
+      error: customerFacingMessage(e.message, "Could not complete your purchase."),
+      code: e.code || null,
+    });
   }
 });
 
@@ -1434,7 +1441,9 @@ app.get("/api/chevron/offers", async (_req, res) => {
   if (!woolix.ok) {
     res
       .status(woolix.status === 503 ? 503 : 502)
-      .json({ error: woolix.error || "Could not load Chevron & Texaco offers" });
+      .json({
+        error: customerFacingMessage(woolix.error, "Could not load rewards right now."),
+      });
     return;
   }
   const chevronCfg = mergeChevronConfig(readStoreConfig().chevron);
@@ -1460,7 +1469,9 @@ app.post("/api/chevron/purchase", async (req, res) => {
   }
   const woolix = await fetchChevronOffersUpstream();
   if (!woolix.ok) {
-    res.status(502).json({ error: woolix.error || "Could not verify offer" });
+    res
+      .status(502)
+      .json({ error: customerFacingMessage(woolix.error, "Could not verify this offer.") });
     return;
   }
   const row = (woolix.data.offers || []).find((o) => String(o.offer) === CHEVRON_OFFER_CODE);
@@ -1476,9 +1487,7 @@ app.post("/api/chevron/purchase", async (req, res) => {
   const unit = customerPriceForChevronOffer(row, chevronCfg);
   const total = roundPrice(unit * qty);
   if (total <= 0) {
-    res
-      .status(400)
-      .json({ error: "Invalid customer price — check Chevron pricing in admin." });
+    res.status(400).json({ error: "This item is not available for purchase right now." });
     return;
   }
   let deducted = false;
@@ -1543,7 +1552,7 @@ app.post("/api/chevron/purchase", async (req, res) => {
     }
     const code = e.message === "Insufficient balance." ? 402 : e.status || 502;
     res.status(code).json({
-      error: e.message || "Chevron & Texaco purchase failed",
+      error: customerFacingMessage(e.message, "Could not complete your purchase."),
       code: e.code || null,
     });
   }

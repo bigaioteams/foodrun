@@ -188,6 +188,188 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
 .chevron-promo { margin-top: 10px; border-color: rgba(0, 102, 204, 0.35); background: linear-gradient(135deg, rgba(0, 102, 204, 0.08), rgba(0, 60, 120, 0.04)); }
 .chevron-promo:hover { border-color: rgba(0, 102, 204, 0.55); }
 .chevron-promo .cvs-promo-text strong { color: #4dabf7; }
+.sheet.sheet-rewards {
+  width: min(440px, 100%);
+  padding: 20px 20px 22px;
+  border-radius: 20px;
+}
+.sheet.sheet-rewards.sheet-rewards-cvs { width: min(580px, 100%); }
+.rewards-sheet-head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin: 0 0 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.rewards-sheet-head h3 {
+  margin: 0 0 6px;
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.rewards-sheet-lede {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  font-weight: 500;
+}
+.rewards-sheet-icon {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.rewards-sheet-head--chevron .rewards-sheet-icon {
+  box-shadow: 0 0 0 1px rgba(77, 171, 247, 0.25);
+}
+.rewards-sheet-head--cvs .rewards-sheet-icon {
+  box-shadow: 0 0 0 1px rgba(255, 107, 107, 0.25);
+}
+.rewards-loading {
+  margin: 28px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.rewards-balance-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+}
+.rewards-balance-bar.is-ready { justify-content: space-between; }
+.rewards-balance-bar.needs-auth {
+  justify-content: space-between;
+  gap: 12px;
+}
+.rewards-balance-bar.needs-auth p {
+  margin: 0;
+  flex: 1;
+  min-width: 10rem;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.rewards-balance-bar.needs-auth .btn {
+  flex-shrink: 0;
+  padding: 10px 16px;
+  font-size: 14px;
+}
+.rewards-balance-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.rewards-balance-amt { font-size: 1.1rem; font-weight: 800; letter-spacing: -0.02em; }
+.rewards-balance-note { font-size: 12px; color: var(--muted); font-weight: 500; }
+.rewards-featured-wrap { margin-top: 4px; }
+.rewards-featured {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 18px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.rewards-featured--chevron {
+  border-color: rgba(77, 171, 247, 0.35);
+  background: linear-gradient(165deg, rgba(0, 102, 204, 0.12), rgba(0, 0, 0, 0.12));
+}
+.rewards-featured--cvs {
+  border-color: rgba(255, 107, 107, 0.28);
+}
+.rewards-featured.is-soldout { opacity: 0.55; }
+.rewards-featured-kicker {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+}
+.rewards-featured-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.rewards-stock-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.rewards-featured-priceblock { text-align: left; }
+.rewards-featured-each {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.rewards-featured-price {
+  margin: 2px 0 0;
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--text);
+}
+.rewards-featured--chevron .rewards-featured-price { color: #7ec8ff; }
+.rewards-featured-actions {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  margin-top: 4px;
+}
+.rewards-qty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.rewards-qty input {
+  width: 4rem;
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 800;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+}
+.rewards-buy-btn {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 800;
+}
 .sheet.sheet-cvs { width: min(580px, 100%); padding: 22px 20px; }
 .cvs-offers {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
@@ -234,6 +416,10 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
 .cvs-deliverable {
   padding: 14px 14px 12px; border-radius: 14px; border: 1px solid rgba(204, 0, 0, 0.28);
   background: linear-gradient(155deg, rgba(204, 0, 0, 0.09), rgba(0, 0, 0, 0.15));
+}
+.sheet-rewards-chevron .cvs-deliverable {
+  border-color: rgba(77, 171, 247, 0.32);
+  background: linear-gradient(155deg, rgba(0, 102, 204, 0.1), rgba(0, 0, 0, 0.14));
 }
 .cvs-deliverable-title { margin: 0 0 10px; font-size: 15px; font-weight: 800; letter-spacing: -0.02em; }
 .cvs-dl-row {
