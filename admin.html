@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=aiogrub1">
+<link rel="stylesheet" href="foodrun.css?v=order-profit1">
 </head>
 <body class="admin-body">
 
@@ -52,7 +52,7 @@
       <button type="button" class="btn ghost" id="gotousers">Manage wallets</button>
     </div>
     <div class="admin-stat-grid" id="stats"></div>
-    <div class="admin-panel" style="margin-top:16px"><h3>Recent orders</h3><p class="lede" style="margin-bottom:12px">Latest activity across the storefront.</p><div id="recent"></div></div>
+    <div class="admin-panel" style="margin-top:16px"><h3>Recent orders</h3><p class="lede" style="margin-bottom:12px">Latest activity — <strong>customer paid</strong>, <strong>your cost</strong> (Woolix credits), and <strong>profit</strong> per row.</p><div id="recent"></div></div>
   </section>
 
   <section id="tab-orders" class="hidden">
@@ -458,7 +458,7 @@ async function loadStats(){
   renderWoolixStrip(w);
   const {orders}=await api("/api/admin/orders?limit=8");
   if(!orders.length)$("#recent").innerHTML="<p style='color:var(--dim)'>No orders yet.</p>";
-  else{$("#recent").innerHTML=`<div class="admin-table-wrap admin-orders-wrap">${orderTable(orders)}</div>`;bindCryptoConfirmButtons();bindOrderDetailButtons();}
+  else{$("#recent").innerHTML=`${recentOrdersEconomicsSummary(orders)}<div class="admin-table-wrap admin-orders-wrap">${orderTable(orders)}</div>`;bindCryptoConfirmButtons();bindOrderDetailButtons();}
 }
 
 function isCvsOrder(o){
@@ -470,12 +470,48 @@ function parseMoneyUsdAdmin(s){
   const n=Number(String(s).replace(/[^0-9.-]/g,""));
   return Number.isFinite(n)?n:NaN;
 }
-function adminCustomerPaid(o){
+function adminCustomerPaidUsd(o){
   for(const v of[o?.customer_total,o?.balance_charged,o?.crypto_amount_usd,o?.total]){
     const n=parseMoneyUsdAdmin(v);
-    if(Number.isFinite(n)&&n>0)return moneyNum(n);
+    if(Number.isFinite(n)&&n>0)return n;
   }
-  return "—";
+  return null;
+}
+function adminCustomerPaid(o){
+  const n=adminCustomerPaidUsd(o);
+  return n!=null?moneyNum(n):"—";
+}
+function adminOrderProfitUsd(o){
+  const paid=adminCustomerPaidUsd(o);
+  const cost=woolixOrderCost(o);
+  if(paid==null||paid<=0||cost==null)return null;
+  return Math.round((paid-cost)*100)/100;
+}
+function adminProfitCell(o){
+  const profit=adminOrderProfitUsd(o);
+  if(profit==null){
+    if(adminCustomerPaidUsd(o)==null&&woolixOrderCost(o)==null)return "<strong>—</strong>";
+    return `<span class="admin-td-meta">—</span>`;
+  }
+  const cls=profit>=0?"profit-pos":"profit-neg";
+  return `<strong class="${cls}">${moneyNum(profit)}</strong>`;
+}
+function recentOrdersEconomicsSummary(orders){
+  let paid=0,cost=0,n=0;
+  for(const o of orders||[]){
+    const p=adminCustomerPaidUsd(o);
+    const c=woolixOrderCost(o);
+    if(p!=null&&p>0&&c!=null){paid+=p;cost+=c;n++;}
+  }
+  if(!n)return "";
+  const profit=Math.round((paid-cost)*100)/100;
+  const pCls=profit>=0?"profit-pos":"profit-neg";
+  return `<div class="admin-recent-econ">
+    <span><em>Customer paid</em> <strong>${moneyNum(paid)}</strong></span>
+    <span><em>Your cost</em> <strong>${moneyNum(cost)}</strong></span>
+    <span><em>Profit</em> <strong class="${pCls}">${moneyNum(profit)}</strong></span>
+    <span class="admin-recent-econ-note">${n} of ${orders.length} with full totals</span>
+  </div>`;
 }
 function estimateFoodCreditsUsed(o){
   const direct=Number(o?.credits_used);
@@ -556,7 +592,7 @@ function adminOrderStatusBadge(o){
 }
 function orderTable(rows){
   return `<table class="admin-table admin-table-orders"><thead><tr>
-    <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th><th>Actions</th>
+    <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>Customer paid</th><th>Profit</th><th>API sub</th><th>Restaurant</th><th>Pay</th><th>Customer</th><th>Actions</th>
   </tr></thead><tbody>${rows.map(o=>{
     const stLabel=adminOrderStatusLabel(o);
     const badge=adminOrderStatusBadge(o);
@@ -574,9 +610,10 @@ function orderTable(rows){
     <td class="admin-td-when">${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(stLabel)}</span></td>
     <td><strong>${esc(cr)}</strong>${crEst?`<span class="admin-td-meta">Est. from API sub</span>`:""}${o.credits_remaining!=null&&o.credits_remaining!==""?`<span class="admin-td-meta">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
-    <td>${cost!=null?`<strong>${moneyNum(cost)}</strong>${isCvsOrder(o)?`<span class="admin-td-meta">${esc(cr)} cr × $${Number(adminCreditUsd).toFixed(2)}</span>`:`<span class="admin-td-meta">${esc(cr)} cr × $${Number(adminCreditUsd).toFixed(2)}</span>`}`:"<strong>—</strong>"}</td>
-    <td><strong>${esc(o.api_subtotal||o.subtotal||"—")}</strong></td>
+    <td>${cost!=null?`<strong>${moneyNum(cost)}</strong><span class="admin-td-meta">${esc(cr)} cr × $${Number(adminCreditUsd).toFixed(2)}</span>`:"<strong>—</strong>"}</td>
     <td><strong>${esc(adminCustomerPaid(o))}</strong></td>
+    <td>${adminProfitCell(o)}</td>
+    <td><strong>${esc(o.api_subtotal||o.subtotal||"—")}</strong></td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<span class="admin-td-meta">${esc(o.store_name)}</span>`:""}</td>
     <td>${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<span class="admin-td-meta">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · ${esc(o.nowpayments_payment_id)}`:""}</span>`:""}${o.crypto_payment_status?`<span class="admin-td-meta">NP ${esc(o.crypto_payment_status)}</span>`:""}</td>
     <td>${esc(o.user_email||o.customer_name||"—")}</td>
