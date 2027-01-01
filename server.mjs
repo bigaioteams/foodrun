@@ -66,7 +66,7 @@ import {
   writeOrdersList,
 } from "./lib/orders-store.mjs";
 import { getZipAvailability } from "./lib/zip-availability.mjs";
-import { runFullCryptoCleanup } from "./lib/stale-crypto.mjs";
+import { runFullCryptoCleanup, runStaleCryptoCleanup } from "./lib/stale-crypto.mjs";
 import { SITE_NAME } from "./lib/site-brand.mjs";
 import {
   clearSessionCookieHeader,
@@ -1792,7 +1792,7 @@ app.get("/api/admin/orders", (req, res) => {
     return;
   }
   try {
-    runFullCryptoCleanup(DATA_DIR);
+    runStaleCryptoCleanup(DATA_DIR);
   } catch {
     /* */
   }
