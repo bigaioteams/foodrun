@@ -596,32 +596,36 @@ function loadSession(){
 }
 const LAST_LOGIN_KEY="fr_last_login";
 function openAuth(mode){
-  const login=mode!=="register";
+  const isLogin=mode!=="register";
   let lastLogin="";try{lastLogin=localStorage.getItem(LAST_LOGIN_KEY)||"";}catch{}
-  const sub=login
+  const sub=isLogin
     ?"Sign in with your username or email. Stay signed in 30 days on this device."
     :"Pick a username <em>or</em> an email — no inbox verification. Use either one to sign in later.";
-  sheet(`<h3>${login?"Sign in":"Create account"}</h3>
+  sheet(`<h3>${isLogin?"Sign in":"Create account"}</h3>
     <p class="sub">${sub}</p>
-    <form id="authform" method="post" action="/api/auth/${login?"login":"register"}" autocomplete="on">
-    ${login?"":`<div class="field"><label>Display name <span style="font-weight:500;text-transform:none;color:var(--muted)">(optional)</span></label><input id="authname" name="name" autocomplete="name" placeholder="How we greet you"></div>`}
-    <div class="field"><label>Username or email</label><input id="authlogin" name="username" type="text" autocomplete="username" inputmode="email" placeholder="${login?"smallsockz or you@mail.com":"username or you@mail.com"}" value="${esc(lastLogin)}"></div>
-    <div class="field"><label>Password</label><input id="authpass" name="password" type="password" autocomplete=${login?"current-password":"new-password"} placeholder="6+ characters"></div>
-    <button class="btn" type="submit" id="authgo" style="width:100%;margin-top:8px">${login?"Sign in":"Register"}</button>
+    <form id="authform" method="post" action="/api/auth/${isLogin?"login":"register"}" autocomplete="on">
+    ${isLogin?"":`<div class="field"><label>Display name <span style="font-weight:500;text-transform:none;color:var(--muted)">(optional)</span></label><input id="authname" name="name" autocomplete="name" placeholder="How we greet you"></div>`}
+    <div class="field"><label>Username or email</label><input id="authlogin" name="username" type="text" autocomplete="username" inputmode="email" placeholder="${isLogin?"smallsockz or you@mail.com":"username or you@mail.com"}" value="${esc(lastLogin)}"></div>
+    <div class="field"><label>Password</label><input id="authpass" name="password" type="password" autocomplete=${isLogin?"current-password":"new-password"} placeholder="6+ characters"></div>
+    <button class="btn" type="submit" id="authgo" style="width:100%;margin-top:8px">${isLogin?"Sign in":"Register"}</button>
     </form>
   <p class="payhint" style="margin-top:12px;font-size:12px">Let your browser save your password when it asks — AioGrub never stores passwords, only a secure sign-in cookie.</p>
-    <p class="payhint" style="margin-top:8px"><button type="button" class="btn ghost" id="authswitch" style="width:100%">${login?"Need an account? Register":"Already have one? Sign in"}</button></p>`,
+    <p class="payhint" style="margin-top:8px"><button type="button" class="btn ghost" id="authswitch" style="width:100%">${isLogin?"Need an account? Register":"Already have one? Sign in"}</button></p>`,
   ()=>{
-    $("#authswitch").onclick=()=>{closeSheet();openAuth(login?"register":"login");};
+    $("#authswitch").onclick=()=>{closeSheet();openAuth(isLogin?"register":"login");};
     $("#authform")?.addEventListener("submit",e=>{
       e.preventDefault();
-      const id=$("#authlogin").value.trim(),password=$("#authpass").value;
-      const body=login?{login,password}:{login,password,name:$("#authname")?.value.trim()};
-      fetch("/api/auth/"+(login?"login":"register"),{
+      const identifier=$("#authlogin").value.trim();
+      const password=$("#authpass").value;
+      if(!identifier){toast("Enter a username or email.",1);return;}
+      const body=isLogin
+        ?{login:identifier,password}
+        :{login:identifier,password,name:$("#authname")?.value.trim()};
+      fetch("/api/auth/"+(isLogin?"login":"register"),{
         method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
       }).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
         if(!ok)throw new Error(d.error||"Failed");
-        try{localStorage.setItem(LAST_LOGIN_KEY,id);}catch{}
+        try{localStorage.setItem(LAST_LOGIN_KEY,identifier);}catch{}
         S.user=d.user;S.payMethod="balance";syncAuthUI();closeSheet();toast("Welcome, "+(d.user.display_name||d.user.name||d.user.username||d.user.email||"friend"));
       }).catch(er=>toast(er.message,1));
     });
