@@ -533,6 +533,36 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
   border-color: rgba(77, 171, 247, 0.32);
   background: linear-gradient(155deg, rgba(0, 102, 204, 0.1), rgba(0, 0, 0, 0.14));
 }
+.cvs-deliverable--account .cvs-deliverable-title {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(77, 171, 247, 0.25);
+  font-size: 16px;
+  line-height: 1.35;
+}
+.cvs-deliverable-fields { display: flex; flex-direction: column; gap: 14px; }
+.cvs-deliverable--account .cvs-dl-row {
+  grid-template-columns: 5.75rem 1fr auto;
+  align-items: start;
+  padding: 0;
+  border-bottom: none;
+  gap: 10px 8px;
+}
+.cvs-dl-row--block { display: block; }
+.cvs-dl-row--block .cvs-dl-k { display: block; margin-bottom: 6px; }
+.cvs-dl-row--block .cvs-dl-v,
+.cvs-dl-row--block .cvs-dl-link {
+  display: block;
+  margin: 0 0 8px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.cvs-dl-row--block .cvs-copy-sm { margin-top: 4px; }
+.cvs-dl-link {
+  font-size: 12px;
+  color: #7ec8ff;
+  word-break: break-all;
+}
 .cvs-deliverable-title { margin: 0 0 10px; font-size: 15px; font-weight: 800; letter-spacing: -0.02em; }
 .cvs-dl-row {
   display: grid; grid-template-columns: 5.5rem 1fr auto; gap: 8px; align-items: center;

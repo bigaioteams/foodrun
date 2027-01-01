@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>AioGrub — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=aiogrub3">
+<link rel="stylesheet" href="foodrun.css?v=aiogrub4">
 </head>
 <body>
 
@@ -1510,8 +1510,13 @@ function rewardsCouponTitle(c,fallback,opts={}){
 function cvsCouponTitle(c,fallback,opts={}){
   return rewardsCouponTitle(c,fallback,opts);
 }
+function joinRewardCopySections(parts,spaced){
+  const list=(parts||[]).filter(p=>p!=null&&String(p).trim()!=="");
+  return spaced?list.join("\n\n"):list.join("\n");
+}
 function formatCvsCouponPlain(c,fallback,opts={}){
-  const lines=[rewardsCouponTitle(c,fallback,opts)];
+  const chevron=opts.rewardsKind==="chevron"||isChevronRewardCoupon(c);
+  const chunks=[rewardsCouponTitle(c,fallback,opts)];
   const ec=c.extracare_number||c.extracare||"";
   const phone=c.phone||"";
   const email=c.email||"";
@@ -1520,15 +1525,20 @@ function formatCvsCouponPlain(c,fallback,opts={}){
   const loc=c.location_check||"";
   const exp=c.expiration||c.expiration_date||"";
   const barcode=c.barcode_url||"";
-  if(phone)lines.push(`Phone: ${phone}`);
-  if(email)lines.push(`Email: ${email}`);
-  if(pass)lines.push(`Password: ${pass}`);
-  if(reward)lines.push(`Reward: ${reward}`);
-  if(loc)lines.push(`Location check: ${loc}`);
-  if(ec)lines.push(`ExtraCare #: ${ec}`);
-  if(exp)lines.push(`Expires: ${exp}`);
-  if(barcode)lines.push(`Barcode: ${barcode}`);
-  return lines.join("\n");
+  if(chevron){
+    if(phone)chunks.push(`Phone: ${phone}`);
+    if(email)chunks.push(`Email: ${email}`);
+    if(pass)chunks.push(`Password: ${pass}`);
+    if(reward)chunks.push(`Reward: ${reward}`);
+    if(loc)chunks.push(`Location check: ${loc}`);
+    if(exp)chunks.push(`Expires: ${exp}`);
+  }else{
+    if(ec)chunks.push(`ExtraCare #: ${ec}`);
+    if(phone)chunks.push(`Phone: ${phone}`);
+    if(exp)chunks.push(`Expires: ${exp}`);
+    if(barcode)chunks.push(`Barcode: ${barcode}`);
+  }
+  return joinRewardCopySections(chunks,chevron);
 }
 function formatAllCvsCouponsPlain(coupons,fallback,opts={}){
   return (coupons||[]).map(c=>formatCvsCouponPlain(c,fallback,opts)).join("\n\n");
@@ -1539,7 +1549,7 @@ function cvsCopyAllBar(count,opts={}){
   const unit=chevron?"account":"coupon";
   const n=count===1?`1 ${unit}`:`all ${count}`;
   const hint=chevron
-    ?"Phone, email, password, reward, station locator, expiry — blank line between accounts"
+    ?"Each section on its own block — easy to read when pasted into Notes or chat"
     :"ExtraCare #, phone, expiry, and barcode link — blank line between coupons";
   return `<div class="cvs-copyall-bar">
     <button type="button" class="btn cvs-copyall-btn">Copy ${n} at once</button>
@@ -1571,17 +1581,26 @@ function rewardsCouponOptsForOrder(o){
     return {rewardsKind:"chevron"};
   return {};
 }
-function cvsDetailRow(label,value){
+function cvsDetailRow(label,value,rowOpts={}){
   if(value==null||value==="")return "";
   const v=String(value);
-  return `<div class="cvs-dl-row"><span class="cvs-dl-k">${esc(label)}</span>
-    <strong class="cvs-dl-v">${esc(v)}</strong>
+  const block=rowOpts.block?" cvs-dl-row--block":"";
+  const link=rowOpts.link&&/^https?:\/\//i.test(v);
+  const valHtml=link
+    ?`<a class="cvs-dl-link" href="${esc(v)}" target="_blank" rel="noopener noreferrer">${esc(v)}</a>`
+    :`<strong class="cvs-dl-v">${esc(v)}</strong>`;
+  return `<div class="cvs-dl-row${block}"><span class="cvs-dl-k">${esc(label)}</span>
+    ${valHtml}
     <button type="button" class="btn ghost cvs-copy-sm" data-cvs-copy="${esc(v)}">Copy</button></div>`;
 }
 function cvsCouponsHtml(coupons,defaultTitle,opts={}){
   if(!Array.isArray(coupons)||!coupons.length)return "";
-  return `<div class="cvs-codes">${coupons.map(c=>{
-    const title=rewardsCouponTitle(c,defaultTitle,opts);
+  const chevron=opts.rewardsKind==="chevron";
+  return `<div class="cvs-codes${chevron?" cvs-codes--account":""}">${coupons.map(c=>{
+    const cardOpts={...opts};
+    if(!cardOpts.rewardsKind&&isChevronRewardCoupon(c))cardOpts.rewardsKind="chevron";
+    const isAcct=cardOpts.rewardsKind==="chevron"||isChevronRewardCoupon(c);
+    const title=rewardsCouponTitle(c,defaultTitle,cardOpts);
     const ec=c.extracare_number||c.extracare||"";
     const phone=c.phone||"";
     const exp=c.expiration||c.expiration_date||"";
@@ -1590,20 +1609,24 @@ function cvsCouponsHtml(coupons,defaultTitle,opts={}){
     const pass=c.password||"";
     const reward=c.reward||"";
     const loc=c.location_check||"";
-    return `<article class="cvs-deliverable">
-      <h4 class="cvs-deliverable-title">${esc(title)}</h4>
-      ${cvsDetailRow("ExtraCare #",ec)}
-      ${cvsDetailRow("Phone",phone)}
+  const body=isAcct
+      ?`${cvsDetailRow("Phone",phone)}
       ${cvsDetailRow("Email",email)}
       ${cvsDetailRow("Password",pass)}
-      ${cvsDetailRow("Reward",reward)}
-      ${cvsDetailRow("Location check",loc)}
-      ${exp?`<div class="cvs-dl-row"><span class="cvs-dl-k">Expires</span><strong class="cvs-dl-v">${esc(exp)}</strong></div>`:""}
+      ${cvsDetailRow("Reward",reward,{block:true})}
+      ${cvsDetailRow("Location check",loc,{block:true,link:true})}
+      ${cvsDetailRow("Expires",exp)}`
+      :`${cvsDetailRow("ExtraCare #",ec)}
+      ${cvsDetailRow("Phone",phone)}
+      ${cvsDetailRow("Expires",exp)}
       ${barcode?`<p class="cvs-bar-label">Barcode</p>
         <a class="cvs-bar-link" href="${esc(barcode)}" target="_blank" rel="noopener noreferrer">
           <img class="cvs-barcode-img" src="${esc(barcode)}" alt="CVS ExtraCare barcode" loading="lazy">
         </a>
-        <a class="cvs-bar-url" href="${esc(barcode)}" target="_blank" rel="noopener noreferrer">${esc(barcode)}</a>`:""}
+        <a class="cvs-bar-url" href="${esc(barcode)}" target="_blank" rel="noopener noreferrer">${esc(barcode)}</a>`:""}`;
+    return `<article class="cvs-deliverable${isAcct?" cvs-deliverable--account":""}">
+      <h4 class="cvs-deliverable-title">${esc(title)}</h4>
+      <div class="cvs-deliverable-fields">${body}</div>
     </article>`;
   }).join("")}</div>`;
 }

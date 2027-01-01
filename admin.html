@@ -754,11 +754,18 @@ function adminFormatCvsCouponPlain(c,title){
   const phone=c.phone||"";
   const exp=c.expiration||c.expiration_date||"";
   const barcode=c.barcode_url||"";
+  const chevron=String(c?.offer??"").toLowerCase()==="chevron"||(c?.email||c?.password)&&!ec;
+  if(chevron){
+    if(phone)lines.push(`Phone: ${phone}`);
+    if(c.email)lines.push(`Email: ${c.email}`);
+    if(c.password)lines.push(`Password: ${c.password}`);
+    if(c.reward)lines.push(`Reward: ${c.reward}`);
+    if(c.location_check)lines.push(`Location check: ${c.location_check}`);
+    if(exp)lines.push(`Expires: ${exp}`);
+    return lines.join("\n\n");
+  }
+  if(ec)lines.push(`ExtraCare #: ${ec}`);
   if(phone)lines.push(`Phone: ${phone}`);
-  if(c.email)lines.push(`Email: ${c.email}`);
-  if(c.password)lines.push(`Password: ${c.password}`);
-  if(c.reward)lines.push(`Reward: ${c.reward}`);
-  if(c.location_check)lines.push(`Location check: ${c.location_check}`);
   if(exp)lines.push(`Expires: ${exp}`);
   if(barcode)lines.push(`Barcode: ${barcode}`);
   return lines.join("\n");
