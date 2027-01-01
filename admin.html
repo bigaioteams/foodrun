@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=admin-orders8">
+<link rel="stylesheet" href="foodrun.css?v=cvs-settings1">
 </head>
 <body class="admin-body">
 
@@ -159,6 +159,7 @@
         <input type="number" id="cvsmarkup" min="0" max="500" step="1" placeholder="0"></div>
       <p style="font-size:12px;color:var(--dim);margin:-4px 0 10px">Used when a fixed price below is blank (e.g. 50 = charge 1.5× Woolix cost).</p>
       <div class="field"><label>Fixed customer price per coupon face value ($ off)</label></div>
+      <p id="cvsdenommeta" style="font-size:12px;color:var(--dim);margin:0 0 8px;line-height:1.45"></p>
       <p id="cvscosterr" class="hidden" style="font-size:12px;color:var(--warn);margin:0 0 10px"></p>
       <div id="cvsdenomgrid" class="admin-cvs-denom-grid"></div>
       <div class="admin-toolbar" style="margin:0">
@@ -913,19 +914,28 @@ async function loadOrders(){
 $("#reford").onclick=loadOrders;
 $("#filt").onchange=loadOrders;
 
-const CVS_DENOMS=[2,3,4,5,6,7,8,9,10,12,15];
+const CVS_DENOMS_DEFAULT=[2,3,4,5,6,7,8,9,10,12,15,20,25];
 let cvsAdminCosts={};
-function cvsRetailPreview(denom,prices,markup){
+function cvsFixedOverride(prices,denom){
   const key=String(denom);
-  if(prices&&prices[key]!=null&&prices[denom]!=null){
-    const f=Number(prices[key]??prices[denom]);
-    if(Number.isFinite(f))return f;
-  }
-  if(prices&&prices[key]!=null){
-    const f=Number(prices[key]);
-    if(Number.isFinite(f))return f;
-  }
-  const cost=Number(cvsAdminCosts[key]?.cost);
+  if(!prices||typeof prices!=="object")return null;
+  if(prices[key]==null&&prices[denom]==null)return null;
+  const n=Number(prices[key]??prices[denom]);
+  return Number.isFinite(n)&&n>=0?n:null;
+}
+function cvsDenomList(prices){
+  const keys=new Set(CVS_DENOMS_DEFAULT.map(String));
+  Object.keys(cvsAdminCosts||{}).forEach(k=>keys.add(k));
+  Object.keys(prices||{}).forEach(k=>keys.add(k));
+  return[...keys].map(k=>Number(k)).filter(n=>Number.isFinite(n)&&n>0).sort((a,b)=>a-b);
+}
+function cvsRetailPreview(denom,prices,markup){
+  const fixed=cvsFixedOverride(prices,denom);
+  if(fixed!=null)return fixed;
+  const key=String(denom);
+  const row=cvsAdminCosts[key];
+  if(row&&row.customerPrice!=null&&Number.isFinite(Number(row.customerPrice)))return Number(row.customerPrice);
+  const cost=Number(row?.cost);
   if(!Number.isFinite(cost)||cost<=0)return null;
   const m=Number(markup);
   const pct=Number.isFinite(m)?m:0;
@@ -933,17 +943,30 @@ function cvsRetailPreview(denom,prices,markup){
 }
 function renderCvsDenomInputs(prices){
   const markup=Number($("#cvsmarkup")?.value??0);
-  $("#cvsdenomgrid").innerHTML=CVS_DENOMS.map(d=>{
+  const denoms=cvsDenomList(prices);
+  const meta=$("#cvsdenommeta");
+  if(meta){
+    const live=Object.keys(cvsAdminCosts).length;
+    const fixed=denoms.filter(d=>cvsFixedOverride(prices,d)!=null).length;
+    meta.textContent=live
+      ?`${denoms.length} coupon face value${denoms.length===1?"":"s"} (${live} live from Woolix${fixed?`, ${fixed} fixed override${fixed===1?"":"s"}`:""}). Customer price = fixed override, or markup on wholesale.`
+      :`${denoms.length} face values in the list — tap Refresh your costs to load Woolix wholesale prices.`;
+  }
+  $("#cvsdenomgrid").innerHTML=denoms.map(d=>{
     const key=String(d);
     const row=cvsAdminCosts[key];
-    const cost=row&&row.cost>0?moneyNum(row.cost):"—";
-    const prev=cvsRetailPreview(d,prices,markup);
-    const ph=prev!=null&&!Number.isNaN(prev)?String(prev):"auto";
-    const val=prices&&(prices[key]!=null||prices[d]!=null)?(prices[key]??prices[d]):"";
-    return `<label>
-      <span class="cvs-denom-lbl">$${d} off · your cost ${cost}</span>
-      <input type="number" min="0" step="0.01" data-cvs-denom="${d}" placeholder="${esc(ph)}" value="${val!==""?esc(String(val)):""}">
-      ${prev!=null?`<span class="cvs-denom-retail">At markup: ${moneyNum(prev)}</span>`:""}
+    const costNum=Number(row?.cost);
+    const cost=costNum>0?moneyNum(costNum):"—";
+    const retail=cvsRetailPreview(d,prices,markup);
+    const retailLbl=retail!=null?moneyNum(retail):"—";
+    const fixed=cvsFixedOverride(prices,d);
+    const val=fixed!=null?String(fixed):"";
+  return `<label class="cvs-denom-cell">
+      <span class="cvs-denom-lbl">$${d} off coupon</span>
+      <span class="cvs-denom-stat"><span>Wholesale</span><strong>${cost}</strong></span>
+      <span class="cvs-denom-stat accent"><span>Customer pays</span><strong>${retailLbl}</strong></span>
+      <span class="cvs-denom-fixed-lbl">Fixed override $ (optional)</span>
+      <input type="number" min="0" step="0.01" data-cvs-denom="${d}" placeholder="Leave blank for markup" value="${val!==""?esc(val):""}">
     </label>`;
   }).join("");
 }
@@ -987,9 +1010,8 @@ $("#cvscheckgo").onclick=async()=>{
 $("#cvssave").onclick=async()=>{
   try{
     const prices={};
-    CVS_DENOMS.forEach(d=>{
-      const inp=document.querySelector(`[data-cvs-denom="${d}"]`);
-      if(!inp)return;
+    document.querySelectorAll("[data-cvs-denom]").forEach(inp=>{
+      const d=inp.dataset.cvsDenom;
       const raw=inp.value.trim();
       if(!raw)return;
       const n=Number(raw);
