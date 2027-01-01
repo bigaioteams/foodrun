@@ -66,6 +66,7 @@ import {
   writeOrdersList,
 } from "./lib/orders-store.mjs";
 import { getZipAvailability } from "./lib/zip-availability.mjs";
+import { runFullCryptoCleanup } from "./lib/stale-crypto.mjs";
 import { SITE_NAME } from "./lib/site-brand.mjs";
 import {
   clearSessionCookieHeader,
@@ -403,6 +404,18 @@ function bootCustomerData() {
   const nUsers = listUsers(DATA_DIR, { limit: 10_000 }).length;
   const nOrders = readOrders().length;
   console.log(`${SITE_NAME} data ready: ${nUsers} customer account(s), ${nOrders} order log row(s)`);
+  try {
+    const pruned = runFullCryptoCleanup(DATA_DIR);
+    const nOpen = pruned.open.pending_removed + pruned.open.orders_removed;
+    const nStale = pruned.stale.pending_removed + pruned.stale.orders_removed;
+    if (nOpen || nStale) {
+      console.log(
+        `${SITE_NAME} crypto cleanup: ${pruned.open.pending_removed} open pending, ${pruned.open.orders_removed} open order row(s); ${pruned.stale.pending_removed + pruned.stale.orders_removed} older than ${pruned.stale.ttl_hours}h`
+      );
+    }
+  } catch (e) {
+    console.warn("stale crypto cleanup:", e.message);
+  }
 }
 bootCustomerData();
 
@@ -1701,20 +1714,17 @@ app.post("/api/admin/crypto/confirm", async (req, res) => {
     return;
   }
 
-  const forcePlace = req.body?.force_place === true;
   let p = sync.pending;
   const st = sync.remote_status || p.payment_status || "unknown";
-  let payable = sync.paid || sync.admin_payable;
-  if (forcePlace) payable = true;
+  const payable = sync.paid || sync.admin_payable;
 
   if (p.job_id) {
-    const payNote = forcePlace ? `admin override (${st})` : st;
-    persistPendingCheckoutOrder(p, { status: "placed", job_id: p.job_id, crypto_payment_status: payNote });
+    persistPendingCheckoutOrder(p, { status: "placed", job_id: p.job_id, crypto_payment_status: st });
     res.json({
       ok: true,
       outcome: "already_placed",
       message: payable
-        ? `Queued = order is with the restaurant (Woolix job ${p.job_id}).${forcePlace ? " Payment overridden by admin." : ` Crypto: ${st}.`}`
+        ? `Queued = order is with the restaurant (Woolix job ${p.job_id}). Crypto: ${st}.`
         : `Order already placed (job ${p.job_id}). NOWPayments status: ${st}.`,
       job_id: p.job_id,
       payment_status: st,
@@ -1735,12 +1745,8 @@ app.post("/api/admin/crypto/confirm", async (req, res) => {
     return;
   }
 
-  if (!isPaidStatus(p.payment_status) && (isAdminPayableStatus(st) || forcePlace)) {
-    p = {
-      ...p,
-      status: "paid",
-      payment_status: forcePlace && !isAdminPayableStatus(st) ? `admin_override (${st})` : st,
-    };
+  if (!isPaidStatus(p.payment_status) && isAdminPayableStatus(st)) {
+    p = { ...p, status: "paid", payment_status: st };
     upsertPending(DATA_DIR, p);
   }
 
@@ -1784,6 +1790,11 @@ app.get("/api/admin/orders", (req, res) => {
   if (!adminOk(req)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
+  }
+  try {
+    runFullCryptoCleanup(DATA_DIR);
+  } catch {
+    /* */
   }
   const q = String(req.query.status || "").trim();
   let list = readOrders();

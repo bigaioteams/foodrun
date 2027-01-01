@@ -61,7 +61,7 @@
       <p class="lede">Filter by status; Woolix credit cost uses <span id="ord-credit-rate-hint">$0.22</span>/credit (set <code>WOOLIX_CREDIT_USD</code> on the server).
         <strong>Placed</strong> = paid and sent to the restaurant (waiting on their confirmation, not payment queue).
         <strong>Confirmed</strong> = restaurant accepted.
-        Use <strong>Confirm &amp; place</strong> / <strong>Confirm payment</strong> when NOWPayments is slow (<code>partially_paid</code>, etc.).
+        Use <strong>Place</strong> / <strong>Confirm</strong> when NOWPayments is slow (<code>partially_paid</code>, etc.). Unpaid crypto checkouts drop after <strong>6 hours</strong>.
         <strong>Credits</strong> / <strong>Your cost</strong> = credits × your $/credit; CVS is <strong>2 credits</strong> per coupon unless Woolix reports otherwise; <strong>~</strong> is estimated for food orders.</p>
       <div class="admin-toolbar">
         <select id="filt" aria-label="Order status">
@@ -613,9 +613,8 @@ function orderTable(rows){
     const actLabel=o.job_id?"Confirm payment":"Confirm & place";
     const actShort=o.job_id?"Confirm":"Place";
     const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm admin-act-btn" data-confirm-crypto="${esc(cid)}" title="${esc(actLabel)} — refresh NOWPayments">${esc(actShort)}</button>`:"";
-    const force=!o.job_id&&cid?`<button type="button" class="btn crypto-force admin-act-btn" data-force-crypto="${esc(cid)}" title="Force place without NOWPayments">Force</button>`:"";
     const details=o.job_id?`<button type="button" class="btn order-details admin-act-btn" data-view-job="${esc(o.job_id)}" title="Order details &amp; receipt">Receipt</button>`:"";
-    const actions=(act||details||force)?`<div class="admin-order-actions">${details}${act}${force}</div>`:"";
+    const actions=(act||details)?`<div class="admin-order-actions">${details}${act}</div>`:"";
     const cr=creditsDisplay(o);
     const crEst=!Number(o.credits_used)&&String(cr).startsWith("~");
     return `<tr>
@@ -809,32 +808,21 @@ function bindOrderDetailButtons(){
     btn.onclick=()=>adminOrderDetails(btn.dataset.viewJob);
   });
 }
-async function adminConfirmCrypto(checkoutId,btn,force){
+async function adminConfirmCrypto(checkoutId,btn){
   if(btn)btn.disabled=true;
   try{
     const r=await fetch("/api/admin/crypto/confirm",{
-      method:"POST",headers:hdr(),body:JSON.stringify({checkout_id:checkoutId,force_place:!!force}),
+      method:"POST",headers:hdr(),body:JSON.stringify({checkout_id:checkoutId}),
     });
     const d=await r.json().catch(()=>({}));
     if(r.ok&&d.ok){toast(d.message||"Order placed");await loadOrders();await loadStats();return;}
-  const msg=d.message||d.error||"Could not confirm payment";
-  if(!force&&d.outcome==="awaiting_payment"){
-    toast(msg+" — use Force place if they already paid.",1);
-    return;
-  }
-    throw new Error(msg);
+    throw new Error(d.message||d.error||"Could not confirm payment");
   }catch(e){toast(e.message,1);}
   finally{if(btn)btn.disabled=false;}
 }
 function bindCryptoConfirmButtons(){
   document.querySelectorAll("[data-confirm-crypto]").forEach(btn=>{
-    btn.onclick=()=>adminConfirmCrypto(btn.dataset.confirmCrypto,btn,false);
-  });
-  document.querySelectorAll("[data-force-crypto]").forEach(btn=>{
-    btn.onclick=()=>{
-      if(!confirm("Place the Woolix order even if NOWPayments is still waiting? Only do this if the customer already paid."))return;
-      adminConfirmCrypto(btn.dataset.forceCrypto,btn,true);
-    };
+    btn.onclick=()=>adminConfirmCrypto(btn.dataset.confirmCrypto,btn);
   });
 }
 function renderWoolixStrip(w){
