@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
+<meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>AioGrub — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=zip-closed1">
+<link rel="stylesheet" href="foodrun.css?v=aiogrub1">
 </head>
 <body>
 
 <header>
   <div class="hwrap">
-    <button type="button" class="logo" id="homelogo" aria-label="FoodRun home">
+    <button type="button" class="logo" id="homelogo" aria-label="AioGrub home">
       <span class="lic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></span>
-      Food<span class="logo-accent">Run</span>
+      Aio<span class="logo-accent">Grub</span>
     </button>
     <nav class="steps" id="steps" aria-label="progress">
       <span class="st on" data-s="1"><i>1</i>ZIP</span><span class="sconn on" data-s="1"></span>
@@ -590,7 +590,7 @@ function openAuth(mode){
     <div class="field"><label>Password</label><input id="authpass" name="password" type="password" autocomplete=${login?"current-password":"new-password"} placeholder="6+ characters"></div>
     <button class="btn" type="submit" id="authgo" style="width:100%;margin-top:8px">${login?"Sign in":"Register"}</button>
     </form>
-  <p class="payhint" style="margin-top:12px;font-size:12px">Let your browser save your password when it asks — FoodRun never stores passwords, only a secure sign-in cookie.</p>
+  <p class="payhint" style="margin-top:12px;font-size:12px">Let your browser save your password when it asks — AioGrub never stores passwords, only a secure sign-in cookie.</p>
     <p class="payhint" style="margin-top:8px"><button type="button" class="btn ghost" id="authswitch" style="width:100%">${login?"Need an account? Register":"Already have one? Sign in"}</button></p>`,
   ()=>{
     $("#authswitch").onclick=()=>{closeSheet();openAuth(login?"register":"login");};
@@ -2286,7 +2286,7 @@ function paymentSummaryHtml(lp,d){
   if(lp&&lp.method==="balance"){
     const charged=lp.charged!=null?lp.charged:lp.total;
     const bal=S.user?.balance??lp.balanceAfter;
-    parts.push(`<div class="paysum-title">FoodRun balance</div>`);
+    parts.push(`<div class="paysum-title">AioGrub balance</div>`);
     parts.push(`<div class="r"><span class="k">You were charged</span><span class="v good">${money(charged)}</span></div>`);
     if(bal!=null)parts.push(`<div class="r"><span class="k">Balance remaining</span><span class="v"><strong>${money(bal)}</strong></span></div>`);
   }
@@ -2555,7 +2555,7 @@ function bindCopyRefund(lp,jobId){
   $("#copyrefund")?.addEventListener("click",()=>{
     const job=jobId||S.job||"";
     const text=[
-      "FoodRun failed crypto order",
+      "AioGrub failed crypto order",
       `Refund ref: ${lp.checkoutId||lp.crypto_checkout_id||"n/a"}`,
       `Amount: ${lp.total!=null?money(lp.total):"n/a"}`,
       `Job: ${job}`,
@@ -2579,7 +2579,7 @@ function renderFailed(d){
     crypto_provider:lp.provider||"",
     nowpayments_payment_id:lp.nowpaymentsPaymentId||"",
     nowpayments_invoice_id:lp.invoiceId||""});
-  const balLine=S.user?.balance!=null?`<p class="sub payhint good">FoodRun balance remaining: <strong>${money(S.user.balance)}</strong></p>`:"";
+  const balLine=S.user?.balance!=null?`<p class="sub payhint good">AioGrub balance remaining: <strong>${money(S.user.balance)}</strong></p>`:"";
   let refundNote="";
   if(lastJobRefund?.refunded){
     const amt=lastJobRefund.refund_amount??lp.charged;

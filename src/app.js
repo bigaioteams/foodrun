@@ -356,7 +356,7 @@ function openAdminLogin() {
 
 function configSnippet() {
   return (
-    `// FoodRun — paste into public/config.json or deploy as static config\n` +
+    `// AioGrub — paste into public/config.json or deploy as static config\n` +
     JSON.stringify(
       {
         discount: A.discount != null ? A.discount : 50,
@@ -364,7 +364,7 @@ function configSnippet() {
         key: DIRECT_MODE ? A.key || FR_CFG.key || "" : "",
         pass: A.pass || FR_CFG.pass || "admin123",
         brands: A.brands || FR_CFG.brands || [],
-        siteName: FR_CFG.siteName || "FoodRun",
+        siteName: FR_CFG.siteName || "AioGrub",
         tagline: FR_CFG.tagline || "",
       },
       null,

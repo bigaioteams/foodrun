@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<title>FoodRun Admin</title>
+<title>AioGrub Admin</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=cvs-settings1">
+<link rel="stylesheet" href="foodrun.css?v=aiogrub1">
 </head>
 <body class="admin-body">
 
 <div id="login" class="admin-panel admin-login-card">
   <div class="admin-brand">
     <div class="admin-brand-mark">FR</div>
-    <div><h2 style="margin:0;font-size:1.2rem">FoodRun Admin</h2><p class="sub" style="margin:4px 0 0">Store operations</p></div>
+    <div><h2 style="margin:0;font-size:1.2rem">AioGrub Admin</h2><p class="sub" style="margin:4px 0 0">Store operations</p></div>
   </div>
   <div class="field" style="text-align:left"><label>Password</label><input type="password" id="lpass" autocomplete="current-password"></div>
   <button class="btn" type="button" id="lgo" style="width:100%;margin-top:12px;padding:14px">Sign in</button>
@@ -26,7 +26,7 @@
   <header>
     <div class="admin-brand">
       <div class="admin-brand-mark">FR</div>
-      <div><h1>FoodRun</h1><p class="sub">Admin dashboard</p></div>
+      <div><h1>AioGrub</h1><p class="sub">Admin dashboard</p></div>
     </div>
     <div class="admin-header-actions">
       <a href="/" class="btn ghost" style="text-decoration:none;font-size:13px">Storefront</a>
@@ -83,7 +83,7 @@
     <div class="admin-users-layout">
       <div class="admin-panel" style="margin-bottom:0">
         <h3>Customers</h3>
-        <p class="lede">Select someone in the list — top up their FoodRun wallet on the right.</p>
+        <p class="lede">Select someone in the list — top up their AioGrub wallet on the right.</p>
         <div class="admin-search">
           <input id="userq" placeholder="Search name or email…" aria-label="Search customers">
           <button type="button" class="btn ghost" id="userref">Refresh</button>
@@ -274,7 +274,7 @@ function activeBrandsClipboardText(){
     const max=b.max!=null?` · max $${b.max}`:"";
     return `${b.name} · ${b.slug} · ${fulfillLabel(b.fulfill)}${max}`;
   });
-  return `FoodRun active restaurant chains (${active.length})\n`+lines.join("\n");
+  return `AioGrub active restaurant chains (${active.length})\n`+lines.join("\n");
 }
 function syncCopyActiveBrandsBtn(){
   const btn=$("#copyactivebrands");
@@ -844,7 +844,7 @@ async function selectUser(id){
         <div class="who"><h4>${esc(userLabel(user))}</h4><div class="meta">${esc(user.email)}</div></div>
       </div>
       <div class="admin-wallet-body">
-        <div class="admin-wallet-label">FoodRun wallet</div>
+        <div class="admin-wallet-label">AioGrub wallet</div>
         <div class="admin-balance-big">${moneyNum(user.balance)}</div>
         <div class="admin-chip-row">
           ${[10,25,50,100].map(a=>`<button type="button" data-amt="${a}">+$${a}</button>`).join("")}

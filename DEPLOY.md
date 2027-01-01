@@ -1,6 +1,6 @@
-# FoodRun — Cloudflare domain + live hosting
+# AioGrub — Cloudflare domain + live hosting
 
-FoodRun needs **Node.js** (not Cloudflare Pages alone). Typical setup:
+AioGrub needs **Node.js** (not Cloudflare Pages alone). Typical setup:
 
 **Cloudflare** = domain + DNS  
 **Render** (or Railway) = runs `npm start` + your API key

@@ -1,9 +1,9 @@
 ---
-description: Commit, push GitHub, and deploy FoodRun on Render after each update
+description: Commit, push GitHub, and deploy AioGrub (foodrun) on Render after each update
 alwaysApply: true
 ---
 
-When you finish a batch of FoodRun code changes the user asked for:
+When you finish a batch of AioGrub code changes the user asked for:
 
 1. Commit on `main` with a clear message. Never commit secrets or `data/store-config.json`.
 2. Push to `origin` (`bigaioteams/foodrun`) unless the user says not to.

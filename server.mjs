@@ -1,5 +1,5 @@
 /**
- * FoodRun site server — static files + Woolix proxy + order log + admin API.
+ * AioGrub site server — static files + Woolix proxy + order log + admin API.
  * Set FOODRUN_API_KEY and FOODRUN_ADMIN_PASS in .env or environment.
  */
 import express from "express";
@@ -64,6 +64,7 @@ import {
   writeOrdersList,
 } from "./lib/orders-store.mjs";
 import { getZipAvailability } from "./lib/zip-availability.mjs";
+import { SITE_NAME } from "./lib/site-brand.mjs";
 import {
   clearSessionCookieHeader,
   parseCookies,
@@ -140,7 +141,7 @@ function resolveDataDir() {
     const disk = path.resolve(renderDisk);
     if (requested !== disk) {
       console.warn(
-        `FoodRun: FOODRUN_DATA_DIR is ${process.env.FOODRUN_DATA_DIR || "(repo ./data)"} but your Render disk is ${disk}. Using ${disk} for users/orders/config.`
+        `${SITE_NAME}: FOODRUN_DATA_DIR is ${process.env.FOODRUN_DATA_DIR || "(repo ./data)"} but your Render disk is ${disk}. Using ${disk} for users/orders/config.`
       );
     }
     const attempt = tryEnsurePersistentDataDir(disk, { legacyDir: legacyResolved });
@@ -188,11 +189,11 @@ const PUBLIC_ORIGIN = (process.env.FOODRUN_PUBLIC_URL || process.env.PUBLIC_URL 
 
 const _persist = persistenceStatus(DATA_DIR);
 if (_persist.ok) {
-  console.log(`FoodRun persistent data: ${_persist.dataDir}${_persist.diskMount ? ` (disk mount)` : ""}`);
+  console.log(`${SITE_NAME} persistent data: ${_persist.dataDir}${_persist.diskMount ? ` (disk mount)` : ""}`);
 } else if (_persist.onRender) {
-  console.error("FoodRun persistence MISCONFIGURED:", _persist.hint);
+  console.error(`${SITE_NAME} persistence MISCONFIGURED:`, _persist.hint);
   if (_persist.mode === "misconfigured_render") process.exit(1);
-  console.warn("FoodRun: data will RESET on every deploy until disk + FOODRUN_DATA_DIR match. See DEPLOY.md");
+  console.warn(`${SITE_NAME}: data will RESET on every deploy until disk + FOODRUN_DATA_DIR match. See DEPLOY.md`);
 }
 const USERS_FILE = path.join(DATA_DIR, "users.json");
 function defaultPayments() {
@@ -240,7 +241,7 @@ function bootStoreConfig() {
   }
   const cfg = readStoreConfig();
   const d = cfg.discount != null ? cfg.discount : 50;
-  console.log(`FoodRun customer discount: ${d}% (saved in ${STORE_CONFIG_FILE})`);
+  console.log(`${SITE_NAME} customer discount: ${d}% (saved in ${STORE_CONFIG_FILE})`);
 }
 
 function readOrders() {
@@ -390,7 +391,7 @@ function bootCustomerData() {
   syncUsersToStoreConfig();
   const nUsers = listUsers(DATA_DIR, { limit: 10_000 }).length;
   const nOrders = readOrders().length;
-  console.log(`FoodRun data ready: ${nUsers} customer account(s), ${nOrders} order log row(s)`);
+  console.log(`${SITE_NAME} data ready: ${nUsers} customer account(s), ${nOrders} order log row(s)`);
 }
 bootCustomerData();
 
@@ -1529,7 +1530,7 @@ app.post("/api/orders/pay-balance", async (req, res) => {
   }
   let deducted = false;
   try {
-    deductBalance(DATA_DIR, user.id, total, "FoodRun order");
+    deductBalance(DATA_DIR, user.id, total, `${SITE_NAME} order`);
     deducted = true;
     const placed = await placeWoolixOrder(woolixPayload);
     const name = String(body.customer_name || user.name || "").trim();
@@ -2034,7 +2035,7 @@ app.use(
 );
 
 app.listen(PORT, () => {
-  console.log(`FoodRun → http://localhost:${PORT}`);
+  console.log(`${SITE_NAME} → http://localhost:${PORT}`);
   console.log(`Admin   → http://localhost:${PORT}/admin.html (password in FOODRUN_ADMIN_PASS)`);
   if (!API_KEY) console.warn("Warning: FOODRUN_API_KEY not set — live API proxy disabled.");
   const BRAND_SYNC_INTERVAL_MS = Number(process.env.BRAND_SYNC_INTERVAL_MS);
