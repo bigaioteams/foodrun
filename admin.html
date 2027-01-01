@@ -130,6 +130,8 @@
       <div id="shopresult" class="admin-shop-result hidden" aria-live="polite"></div>
       <h4 style="margin:18px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">CVS ExtraCare coupons</h4>
       <div id="admincvsshop" class="admin-shop-grid"></div>
+      <h4 style="margin:18px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">Chevron &amp; Texaco Rewards</h4>
+      <div id="adminchevronshop" class="admin-shop-grid"></div>
     </div>
     <div class="admin-panel">
       <h3 style="margin:0 0 8px">Restaurant food</h3>
@@ -165,6 +167,22 @@
       <div class="admin-toolbar" style="margin:0">
         <button type="button" class="btn ghost" id="cvsrefcost">Refresh your costs</button>
         <button type="button" class="btn" id="cvssave">Save CVS pricing</button>
+      </div>
+    </div>
+    <div class="admin-panel">
+      <h3 style="margin:0 0 12px">Chevron &amp; Texaco Rewards retail pricing</h3>
+      <p style="font-size:13px;color:var(--dim);margin:0 0 12px;line-height:1.45">
+        One Woolix offer (<code>chevron</code>) — customers pay from balance. Wholesale is usually <strong>2 credits</strong> per account on your API key.
+      </p>
+      <div class="field"><label>Markup % on Woolix cost</label>
+        <input type="number" id="chevronmarkup" min="0" max="500" step="1" placeholder="0"></div>
+      <p style="font-size:12px;color:var(--dim);margin:-4px 0 10px">Used when fixed price below is blank.</p>
+      <p id="chevronpricemeta" style="font-size:12px;color:var(--dim);margin:0 0 8px;line-height:1.45"></p>
+      <p id="chevroncosterr" class="hidden" style="font-size:12px;color:var(--warn);margin:0 0 10px"></p>
+      <div id="chevronpricegrid" class="admin-cvs-denom-grid"></div>
+      <div class="admin-toolbar" style="margin:0">
+        <button type="button" class="btn ghost" id="chevronrefcost">Refresh your costs</button>
+        <button type="button" class="btn" id="chevronsave">Save Chevron pricing</button>
       </div>
     </div>
     <div class="admin-panel">
@@ -345,23 +363,67 @@ $("#brandfilt")?.addEventListener("click",e=>{
 });
 $("#brandref")?.addEventListener("click",()=>loadBrandAdmin());
 
+function bindAdminShopBuyButtons(grid, purchasePath, labelDone){
+  grid.querySelectorAll("[data-shop-buy]").forEach(btn=>{
+    btn.onclick=async()=>{
+      const offer=btn.dataset.shopBuy;
+      const qtyInp=grid.querySelector(`[data-shop-qty="${CSS.escape(offer)}"]`);
+      const qty=Math.max(1,Math.min(20,Math.floor(Number(qtyInp?.value)||1)));
+      const note=($("#shopnote")?.value||"").trim();
+      btn.disabled=true;
+      const res=$("#shopresult");
+      if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede" style="margin:0">Buying… allow up to 90 seconds.</p>`;}
+      $("#tab-shop")?.scrollIntoView({behavior:"smooth",block:"start"});
+      try{
+        const body={qty,note,admin_email:"admin"};
+        if(/^\d+$/.test(String(offer)))body.offer=Number(offer);
+        else body.offer=offer;
+        const r=await api(purchasePath,{method:"POST",body:JSON.stringify(body)});
+        const coupons=r.coupons||[];
+        const copyLabel=coupons.length===1?"Copy coupon":`Copy all ${coupons.length}`;
+        if(res){
+          res.classList.remove("hidden");
+          res.innerHTML=`<p class="admin-shop-result-title">✓ ${esc(labelDone)} complete</p>
+            <p class="lede good" style="margin:0 0 10px">Order <code>${esc(r.order_id||"")}</code> · Woolix cost ${moneyNum(r.woolix_cost_usd)}${r.credits_used!=null?` · ${esc(r.credits_used)} credits used`:""} · logged under <strong>Orders</strong></p>
+            ${coupons.length?`<button type="button" class="btn" id="shopcopyall" style="width:100%;margin-bottom:10px">${esc(copyLabel)}</button>`:""}
+            ${coupons.map(c=>adminCvsCouponBlock(c)).join("")}
+            ${!coupons.length?"<p class=\"lede warn\">Details pending — check Orders or run validity check with the order ID.</p>":""}
+            <div class="btnrow" style="margin-top:12px"><button type="button" class="btn ghost" id="shopvieword">Open in Orders</button></div>`;
+          res.scrollIntoView({behavior:"smooth",block:"nearest"});
+        }
+        $("#shopcopyall")?.addEventListener("click",()=>void copyText(adminFormatAllCvsCouponsPlain(coupons), "Copied"));
+        $("#shopvieword")?.addEventListener("click",()=>{
+          $("#tabs button[data-tab='orders']")?.click();
+          setTimeout(()=>loadOrders(),50);
+        });
+        const cred=$("#shopcredits");
+        api("/api/admin/shop").then(d=>{
+          const w=d.woolix||{};
+          if(cred&&w.credits_remaining!=null)cred.textContent=`Woolix credits: ${w.credits_remaining} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + rewards on your key)`;
+        }).catch(()=>{});
+      }catch(e){
+        if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede warn" style="margin:0">${esc(e.message)}</p>`;}
+      }finally{btn.disabled=false}
+    };
+  });
+}
 async function loadShopAdmin(){
   const grid=$("#admincvsshop");
+  const chevronGrid=$("#adminchevronshop");
   const cred=$("#shopcredits");
   if(grid)grid.innerHTML=`<p style="color:var(--dim);padding:12px">Loading…</p>`;
+  if(chevronGrid)chevronGrid.innerHTML=`<p style="color:var(--dim);padding:12px">Loading…</p>`;
   try{
     const data=await api("/api/admin/shop");
     const w=data.woolix||{};
     if(cred){
       const rem=w.credits_remaining!=null?w.credits_remaining:"—";
-      cred.textContent=`Woolix credits: ${rem} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + CVS on your key)`;
+      cred.textContent=`Woolix credits: ${rem} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + rewards on your key)`;
     }
   const offers=(data.cvs?.offers)||[];
     if(!offers.length){
       if(grid)grid.innerHTML=`<p style="color:var(--dim);padding:12px">No CVS offers available.</p>`;
-      return;
-    }
-    if(grid)grid.innerHTML=offers.map(o=>{
+    }else if(grid)grid.innerHTML=offers.map(o=>{
       const cost=o.cost!=null?moneyNum(o.cost):"—";
       const stock=o.sold_out?"Sold out":o.available!=null?`${o.available} in stock`:"In stock";
       return `<div class="admin-shop-card">
@@ -373,46 +435,29 @@ async function loadShopAdmin(){
         </div>
       </div>`;
     }).join("");
-    grid.querySelectorAll("[data-shop-buy]").forEach(btn=>{
-      btn.onclick=async()=>{
-        const offer=Number(btn.dataset.shopBuy);
-        const qtyInp=grid.querySelector(`[data-shop-qty="${offer}"]`);
-        const qty=Math.max(1,Math.min(20,Math.floor(Number(qtyInp?.value)||1)));
-        const note=($("#shopnote")?.value||"").trim();
-        btn.disabled=true;
-        const res=$("#shopresult");
-        if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede" style="margin:0">Buying… allow up to 90 seconds.</p>`;}
-        $("#tab-shop")?.scrollIntoView({behavior:"smooth",block:"start"});
-        try{
-          const r=await api("/api/admin/cvs/purchase",{method:"POST",body:JSON.stringify({offer,qty,note,admin_email:"admin"})});
-          const coupons=r.coupons||[];
-          const copyLabel=coupons.length===1?"Copy coupon":`Copy all ${coupons.length}`;
-          if(res){
-            res.classList.remove("hidden");
-            res.innerHTML=`<p class="admin-shop-result-title">✓ CVS purchase complete</p>
-            <p class="lede good" style="margin:0 0 10px">Order <code>${esc(r.order_id||"")}</code> · Woolix cost ${moneyNum(r.woolix_cost_usd)}${r.credits_used!=null?` · ${esc(r.credits_used)} credits used`:""} · logged under <strong>Orders</strong></p>
-            ${coupons.length?`<button type="button" class="btn" id="shopcopyall" style="width:100%;margin-bottom:10px">${esc(copyLabel)}</button>`:""}
-            ${coupons.map(c=>adminCvsCouponBlock(c)).join("")}
-            ${!coupons.length?"<p class=\"lede warn\">Coupons pending — check Orders or run validity check with the order ID.</p>":""}
-            <div class="btnrow" style="margin-top:12px"><button type="button" class="btn ghost" id="shopvieword">Open in Orders</button></div>`;
-            res.scrollIntoView({behavior:"smooth",block:"nearest"});
-          }
-          $("#shopcopyall")?.addEventListener("click",()=>void copyText(adminFormatAllCvsCouponsPlain(coupons), "Copied"));
-          $("#shopvieword")?.addEventListener("click",()=>{
-            $("#tabs button[data-tab='orders']")?.click();
-            setTimeout(()=>loadOrders(),50);
-          });
-          const cred=$("#shopcredits");
-          api("/api/admin/shop").then(d=>{
-            const w=d.woolix||{};
-            if(cred&&w.credits_remaining!=null)cred.textContent=`Woolix credits: ${w.credits_remaining} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + CVS on your key)`;
-          }).catch(()=>{});
-        }catch(e){
-          if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede warn" style="margin:0">${esc(e.message)}</p>`;}
-        }finally{btn.disabled=false}
-      };
-    });
-  }catch(e){toast(e.message);if(grid)grid.innerHTML="";}
+    if(grid&&offers.length)bindAdminShopBuyButtons(grid,"/api/admin/cvs/purchase","CVS purchase");
+    const chOffers=(data.chevron?.offers)||[];
+    if(chevronGrid){
+      if(!chOffers.length){
+        const err=data.chevron?.error;
+        chevronGrid.innerHTML=`<p style="color:var(--dim);padding:12px">${err?esc(err):"No Chevron & Texaco offers available."}</p>`;
+      }else{
+        chevronGrid.innerHTML=chOffers.map(o=>{
+          const cost=o.cost!=null?moneyNum(o.cost):"—";
+          const stock=o.sold_out?"Sold out":o.available!=null?`${o.available} in stock`:"In stock";
+          return `<div class="admin-shop-card">
+            <strong>${esc(o.label||"Chevron & Texaco Rewards")}</strong>
+            <p class="shop-meta">Wholesale ${cost} · ${esc(stock)}</p>
+            <div class="shop-buyrow">
+              <label class="shop-qty-lbl">Qty <input type="number" min="1" max="${o.max_qty||20}" value="1" data-shop-qty="${esc(String(o.offer))}"></label>
+              <button type="button" class="btn" data-shop-buy="${esc(String(o.offer))}" ${o.sold_out?"disabled":""}>Buy</button>
+            </div>
+          </div>`;
+        }).join("");
+        bindAdminShopBuyButtons(chevronGrid,"/api/admin/chevron/purchase","Chevron & Texaco purchase");
+      }
+    }
+  }catch(e){toast(e.message);if(grid)grid.innerHTML="";if(chevronGrid)chevronGrid.innerHTML="";}
 }
 $("#shopref")?.addEventListener("click",()=>loadShopAdmin());
 
@@ -471,7 +516,9 @@ async function loadStats(){
 }
 
 function isCvsOrder(o){
-  return o.brand==="cvs"||String(o.brand_name||"").toLowerCase()==="cvs"||String(o.items_summary||"").toLowerCase().includes("cvs");
+  const sum=String(o.items_summary||"").toLowerCase();
+  const bn=String(o.brand_name||"").toLowerCase();
+  return o.brand==="cvs"||o.brand==="chevron"||bn==="cvs"||bn.includes("chevron")||bn.includes("texaco")||sum.includes("cvs")||sum.includes("chevron")||sum.includes("texaco");
 }
 function parseMoneyUsdAdmin(s){
   if(s==null||s==="")return NaN;
@@ -698,6 +745,10 @@ function adminFormatCvsCouponPlain(c,title){
   const barcode=c.barcode_url||"";
   if(ec)lines.push(`ExtraCare #: ${ec}`);
   if(phone)lines.push(`Phone: ${phone}`);
+  if(c.email)lines.push(`Email: ${c.email}`);
+  if(c.password)lines.push(`Password: ${c.password}`);
+  if(c.reward)lines.push(`Reward: ${c.reward}`);
+  if(c.location_check)lines.push(`Location check: ${c.location_check}`);
   if(exp)lines.push(`Expires: ${exp}`);
   if(barcode)lines.push(`Barcode: ${barcode}`);
   return lines.join("\n");
@@ -717,6 +768,10 @@ function adminCvsCouponBlock(c,title,validity){
   const rows=[
     ["ExtraCare #",c.extracare_number],
     ["Phone",c.phone],
+    ["Email",c.email],
+    ["Password",c.password],
+    ["Reward",c.reward],
+    ["Location check",c.location_check],
     ["Expires",c.expiration||c.expiration_date],
   ].filter(([,v])=>v!=null&&v!=="");
   const bar=c.barcode_url||"";
@@ -734,7 +789,8 @@ function showAdminCvsOrderModal(jobId,o,coupons,meta){
   const oid=o.woolix_cvs_order_id||o.job_id||jobId;
   const statusLine=meta?.status?`<p style="font-size:12px;color:var(--dim);margin:0 0 8px">Woolix status: <strong>${esc(meta.status)}</strong></p>`:"";
   const note=meta?.note?`<p style="font-size:11px;color:var(--dim);margin:0 0 10px;line-height:1.4">${esc(meta.note)}</p>`:"";
-  const html=`<h3>CVS order</h3>
+  const title=o.brand==="chevron"||String(o.brand_name||"").toLowerCase().includes("chevron")?"Chevron & Texaco order":"CVS order";
+  const html=`<h3>${esc(title)}</h3>
         <p class="lede" style="margin:0 0 10px">${esc(o.items_summary||o.cvs_label||"CVS coupons")} · ${esc(o.customer_total||"")} · ${esc(o.user_email||"")}</p>
         <p style="font-size:12px;color:var(--dim);margin:0 0 8px">Order ID: <code>${esc(oid)}</code></p>
         ${statusLine}${note}
@@ -768,7 +824,7 @@ async function adminOrderDetails(jobId){
   try{
     const d=await api("/api/orders/"+encodeURIComponent(jobId)+"/status");
     const st=d.status;
-    if(d.cvs){
+    if(d.cvs||d.chevron||d.rewards){
       const o=d.order||{};
       const coupons=Array.isArray(d.cvs_coupons)?d.cvs_coupons:[];
       showAdminCvsOrderModal(jobId,o,coupons);
@@ -1067,6 +1123,86 @@ $("#cvscheckgo").onclick=async()=>{
       ${list.length?list.map(c=>adminCvsCouponBlock(c)).join(""):`<p style="color:var(--dim)">No coupons on this order.</p>`}`;
   }catch(e){out.innerHTML=`<p class="payhint warn" style="color:var(--bad)">${esc(e.message)}</p>`;}
 };
+const CHEVRON_OFFER_KEY="chevron";
+let chevronAdminCosts={};
+function chevronFixedOverride(prices){
+  if(!prices||typeof prices!=="object")return null;
+  const n=Number(prices[CHEVRON_OFFER_KEY]??prices.chevron);
+  return Number.isFinite(n)&&n>=0?n:null;
+}
+function chevronRetailPreview(prices,markup){
+  const fixed=chevronFixedOverride(prices);
+  if(fixed!=null)return fixed;
+  const row=chevronAdminCosts[CHEVRON_OFFER_KEY];
+  if(row&&row.customerPrice!=null&&Number.isFinite(Number(row.customerPrice)))return Number(row.customerPrice);
+  const cost=Number(row?.cost);
+  if(!Number.isFinite(cost)||cost<=0)return null;
+  const m=Number(markup);
+  const pct=Number.isFinite(m)?m:0;
+  return Math.round(cost*(1+pct/100)*100)/100;
+}
+function renderChevronPriceInputs(prices){
+  const markup=Number($("#chevronmarkup")?.value??0);
+  const meta=$("#chevronpricemeta");
+  const row=chevronAdminCosts[CHEVRON_OFFER_KEY];
+  if(meta){
+    meta.textContent=row
+      ?`Live wholesale from Woolix · customer price = fixed override or markup on wholesale.`
+      :`Tap Refresh your costs to load Woolix wholesale for this offer.`;
+  }
+  const costNum=Number(row?.cost);
+  const cost=costNum>0?moneyNum(costNum):"—";
+  const retail=chevronRetailPreview(prices,markup);
+  const retailLbl=retail!=null?moneyNum(retail):"—";
+  const fixed=chevronFixedOverride(prices);
+  const val=fixed!=null?String(fixed):"";
+  $("#chevronpricegrid").innerHTML=`<label class="cvs-denom-cell">
+      <span class="cvs-denom-lbl">${esc(row?.label||"Rewards account")}</span>
+      <span class="cvs-denom-stat"><span>Wholesale</span><strong>${cost}</strong></span>
+      <span class="cvs-denom-stat accent"><span>Customer pays</span><strong>${retailLbl}</strong></span>
+      <span class="cvs-denom-fixed-lbl">Fixed override $ (optional)</span>
+      <input type="number" min="0" step="0.01" id="chevronfixed" placeholder="e.g. 3.50" value="${val!==""?esc(val):""}">
+    </label>`;
+}
+async function loadChevronAdminCosts(opts={}){
+  const errEl=$("#chevroncosterr");
+  try{
+    const r=await api("/api/admin/chevron/offers");
+    chevronAdminCosts=r.byOffer||{};
+    if(errEl){errEl.classList.add("hidden");errEl.textContent="";}
+    const cfg=await api("/api/admin/config").catch(()=>null);
+    renderChevronPriceInputs(cfg?.chevron?.prices||{});
+    if(!opts.silent)toast("Chevron costs updated");
+  }catch(e){
+    if(errEl){errEl.textContent=e.message||"Could not load wholesale costs";errEl.classList.remove("hidden");}
+    if(!opts.silent)toast(e.message||"Could not load costs",1);
+  }
+}
+$("#chevronmarkup")?.addEventListener("input",()=>{
+  const raw=$("#chevronfixed")?.value?.trim();
+  const prices={};
+  if(raw)prices[CHEVRON_OFFER_KEY]=Number(raw);
+  renderChevronPriceInputs(prices);
+});
+$("#chevronrefcost").onclick=()=>loadChevronAdminCosts();
+$("#chevronsave").onclick=async()=>{
+  try{
+    const prices={};
+    const raw=$("#chevronfixed")?.value?.trim();
+    if(raw){
+      const n=Number(raw);
+      if(!Number.isFinite(n)||n<0)throw new Error("Invalid fixed price");
+      prices[CHEVRON_OFFER_KEY]=n;
+    }
+    const markup=Number($("#chevronmarkup").value);
+    if(!Number.isFinite(markup)||markup<0||markup>500)throw new Error("Markup must be 0–500");
+    const r=await api("/api/admin/config",{method:"PUT",body:JSON.stringify({chevron:{markupPercent:markup,prices,replacePrices:true}})});
+    $("#chevronmarkup").value=r.config?.chevron?.markupPercent??markup;
+    renderChevronPriceInputs(r.config?.chevron?.prices||prices);
+    toast("Chevron pricing saved");
+    void loadChevronAdminCosts({silent:true});
+  }catch(e){toast(e.message)}
+};
 $("#cvssave").onclick=async()=>{
   try{
     const prices={};
@@ -1119,6 +1255,10 @@ async function boot(){
     $("#cvsmarkup").value=cvs.markupPercent??0;
     renderCvsDenomInputs(cvs.prices||{});
     void loadCvsAdminCosts({silent:true});
+    const chevron=cfg.chevron||{};
+    $("#chevronmarkup").value=chevron.markupPercent??0;
+    renderChevronPriceInputs(chevron.prices||{});
+    void loadChevronAdminCosts({silent:true});
     const p=cfg.payments||{};
     $("#pcryptomode").value=p.crypto?.mode||"nowpayments";
     $("#ppaycur").value=p.crypto?.payCurrency||"";

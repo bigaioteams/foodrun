@@ -15,6 +15,17 @@ import {
 } from "./lib/brand-sync.mjs";
 import { adminBrandsPayload } from "./lib/admin-brands.mjs";
 import { cvsPurchaseCtx, purchaseCvsFromWoolix } from "./lib/cvs-purchase-core.mjs";
+import {
+  CHEVRON_OFFER_CODE,
+  customerPriceForChevronOffer,
+  mergeChevronConfig,
+  normalizeChevronPurchasePatch,
+} from "./lib/chevron-pricing.mjs";
+import {
+  fetchRewardsOffersUpstream,
+  fetchRewardsWoolixOrderById,
+  placeRewardsWoolixOrder,
+} from "./lib/woolix-rewards-api.mjs";
 import { configureWoolixOfflinePaths, isWoolixOfflineSlug } from "./lib/woolix-offline.mjs";
 import {
   assertFoodBrandOrderable,
@@ -279,6 +290,7 @@ function readStoreConfig() {
     const c = JSON.parse(fs.readFileSync(STORE_CONFIG_FILE, "utf8"));
     c.payments = mergePayments(c.payments);
     c.cvs = mergeCvsConfig(c.cvs);
+    c.chevron = mergeChevronConfig(c.chevron);
     return c;
   } catch {
     return { payments: defaultPayments() };
@@ -302,7 +314,17 @@ function writeStoreConfig(patch) {
         : { ...prev.prices, ...incoming.prices },
     };
   } else if (cur.cvs) next.cvs = mergeCvsConfig(cur.cvs);
-  if (patch?.discount != null || patch?.cvs) next.config_updated_at = new Date().toISOString();
+  if (patch?.chevron) {
+    const prev = mergeChevronConfig(cur.chevron);
+    const incoming = normalizeChevronPurchasePatch(patch.chevron) || prev;
+    next.chevron = {
+      markupPercent: incoming.markupPercent,
+      prices: patch.chevron.replacePrices
+        ? { ...incoming.prices }
+        : { ...prev.prices, ...incoming.prices },
+    };
+  } else if (cur.chevron) next.chevron = mergeChevronConfig(cur.chevron);
+  if (patch?.discount != null || patch?.cvs || patch?.chevron) next.config_updated_at = new Date().toISOString();
   else if (body.discount == null && cur.discount != null) next.discount = cur.discount;
   if (!body.customer_accounts && cur.customer_accounts) next.customer_accounts = cur.customer_accounts;
   delete next.key;
@@ -348,12 +370,36 @@ function cvsSupplyCostForPurchase(order, row, qty) {
 
 function getCvsPurchaseCtx() {
   return cvsPurchaseCtx({
-    placeCvsWoolixOrder,
-    fetchCvsOffersUpstream,
+    placeWoolixOrder: (offer, qty, idem) =>
+      placeRewardsWoolixOrder(API_BASE, API_KEY, "cvs", offer, qty, idem),
+    fetchOffersUpstream: () => fetchRewardsOffersUpstream(API_BASE, API_KEY, "cvs"),
+    findOfferRow: (data, offer) =>
+      (data.offers || []).find((o) => Number(o.offer) === Number(offer)),
     cvsSupplyCost: cvsSupplyCostForPurchase,
-    woolixCvsOrderId,
-    extractCvsCoupons,
-    waitForCvsCouponsFromWoolix,
+    woolixOrderId: woolixCvsOrderId,
+    extractCoupons: extractCvsCoupons,
+    waitForCouponsFromWoolix: (id, opts) => waitForRewardsCouponsFromWoolix("cvs", id, opts),
+    roundPrice,
+  });
+}
+
+function getChevronPurchaseCtx() {
+  return cvsPurchaseCtx({
+    placeWoolixOrder: (offer, qty, idem) =>
+      placeRewardsWoolixOrder(API_BASE, API_KEY, "chevron", offer, qty, idem),
+    fetchOffersUpstream: () => fetchRewardsOffersUpstream(API_BASE, API_KEY, "chevron"),
+    findOfferRow: (data, offer) =>
+      (data.offers || []).find((o) => String(o.offer) === String(offer)),
+    validateOfferRef: (ref) => {
+      if (String(ref).toLowerCase() !== CHEVRON_OFFER_CODE) {
+        throw new Error("Invalid Chevron & Texaco offer.");
+      }
+    },
+    cvsSupplyCost: cvsSupplyCostForPurchase,
+    woolixOrderId: woolixCvsOrderId,
+    extractCoupons: extractCvsCoupons,
+    waitForCouponsFromWoolix: (id, opts) =>
+      waitForRewardsCouponsFromWoolix("chevron", id, opts),
     roundPrice,
   });
 }
@@ -486,34 +532,24 @@ function findLoggedOrder(jobId) {
 
 function isCvsLoggedOrder(order) {
   if (!order) return false;
-  if (order.brand === "cvs") return true;
-  if (String(order.brand_name || "").toLowerCase() === "cvs") return true;
+  if (order.brand === "cvs" || order.brand === "chevron") return true;
+  const bn = String(order.brand_name || "").toLowerCase();
+  if (bn === "cvs" || bn.includes("chevron") || bn.includes("texaco")) return true;
   if (Array.isArray(order.cvs_coupons) && order.cvs_coupons.length) return true;
-  if (String(order.items_summary || "").toLowerCase().includes("cvs")) return true;
+  const sum = String(order.items_summary || "").toLowerCase();
+  if (sum.includes("cvs") || sum.includes("chevron") || sum.includes("texaco")) return true;
   return false;
 }
 
+function rewardsSegmentForOrder(order) {
+  if (order?.brand === "chevron") return "chevron";
+  const sum = String(order?.items_summary || order?.brand_name || "").toLowerCase();
+  if (sum.includes("chevron") || sum.includes("texaco")) return "chevron";
+  return "cvs";
+}
+
 async function fetchCvsWoolixOrderById(orderId) {
-  if (!API_KEY) return { ok: false, error: "FOODRUN_API_KEY is not set on the server." };
-  const id = String(orderId || "").trim();
-  if (!id) return { ok: false, error: "order_id required" };
-  try {
-    const upstream = await fetch(`${API_BASE}/cvs/api/v1/orders/${encodeURIComponent(id)}`, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}` },
-    });
-    const data = await upstream.json().catch(() => ({}));
-    if (!upstream.ok) {
-      return {
-        ok: false,
-        status: upstream.status,
-        error: data.error || data.message || `Woolix HTTP ${upstream.status}`,
-        data,
-      };
-    }
-    return { ok: true, data };
-  } catch (e) {
-    return { ok: false, error: e.message || "Could not reach Woolix." };
-  }
+  return fetchRewardsWoolixOrderById(API_BASE, API_KEY, "cvs", orderId);
 }
 
 async function enrichCvsLoggedOrder(order) {
@@ -521,7 +557,11 @@ async function enrichCvsLoggedOrder(order) {
   if (Array.isArray(order.cvs_coupons) && order.cvs_coupons.length) return order;
   const oid = String(order.woolix_cvs_order_id || order.job_id || "").trim();
   if (!oid) return order;
-  const { coupons, woolixOrder } = await waitForCvsCouponsFromWoolix(oid, { maxMs: 12_000, intervalMs: 1500 });
+  const segment = rewardsSegmentForOrder(order);
+  const { coupons, woolixOrder } = await waitForRewardsCouponsFromWoolix(segment, oid, {
+    maxMs: 12_000,
+    intervalMs: 1500,
+  });
   if (!coupons.length) return order;
   const next = {
     ...order,
@@ -538,21 +578,21 @@ function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Woolix CVS buy can take a few seconds; coupons may arrive after status delivered. */
-async function waitForCvsCouponsFromWoolix(orderId, opts = {}) {
+/** Woolix rewards buy can take a few seconds; coupons may arrive after status delivered. */
+async function waitForRewardsCouponsFromWoolix(segment, orderId, opts = {}) {
   const maxMs = opts.maxMs ?? 90_000;
   const intervalMs = opts.intervalMs ?? 2000;
   const started = Date.now();
   let lastOrder = null;
   while (Date.now() - started < maxMs) {
-    const woolix = await fetchCvsWoolixOrderById(orderId);
+    const woolix = await fetchRewardsWoolixOrderById(API_BASE, API_KEY, segment, orderId);
     if (woolix.ok && woolix.data) {
       lastOrder = woolix.data;
       const coupons = extractCvsCoupons(woolix.data);
       const st = String(woolix.data.status || "").toLowerCase();
       if (coupons.length) return { coupons, woolixOrder: woolix.data };
       if (st === "failed") {
-        throw new Error(woolix.data.error || woolix.data.message || "CVS purchase failed");
+        throw new Error(woolix.data.error || woolix.data.message || "Rewards purchase failed");
       }
     }
     await sleepMs(intervalMs);
@@ -560,14 +600,21 @@ async function waitForCvsCouponsFromWoolix(orderId, opts = {}) {
   return { coupons: [], woolixOrder: lastOrder };
 }
 
+async function waitForCvsCouponsFromWoolix(orderId, opts = {}) {
+  return waitForRewardsCouponsFromWoolix("cvs", orderId, opts);
+}
+
 function cvsOrderStatusPayload(jobId, order, { admin = false } = {}) {
   const coupons = Array.isArray(order?.cvs_coupons) ? order.cvs_coupons : [];
+  const chevron = order?.brand === "chevron" || rewardsSegmentForOrder(order) === "chevron";
   return {
     ok: true,
     job_id: jobId,
     status: order?.status || "confirmed",
     receipt_ready: false,
-    cvs: true,
+    cvs: !chevron,
+    chevron,
+    rewards: true,
     cvs_coupons: coupons,
     order: admin ? order : publicLoggedOrder(order),
   };
@@ -625,46 +672,28 @@ function canAccessOrderJob(req, res, jobId) {
 }
 
 async function fetchCvsOffersUpstream() {
-  if (!API_KEY) return { ok: false, error: "FOODRUN_API_KEY is not set on the server." };
-  try {
-    const upstream = await fetch(`${API_BASE}/cvs/api/v1/offers`, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${API_KEY}` },
-    });
-    const data = await upstream.json().catch(() => ({}));
-    if (!upstream.ok) {
-      return {
-        ok: false,
-        status: upstream.status,
-        error: data.error || data.message || `Woolix HTTP ${upstream.status}`,
-        data,
-      };
-    }
-    return { ok: true, data };
-  } catch (e) {
-    return { ok: false, error: e.message || "Could not reach Woolix." };
-  }
+  return fetchRewardsOffersUpstream(API_BASE, API_KEY, "cvs");
 }
 
-async function placeCvsWoolixOrder(offer, qty, idempotencyKey) {
-  const headers = {
-    Accept: "application/json",
-    Authorization: `Bearer ${API_KEY}`,
-    "Content-Type": "application/json",
-  };
-  if (idempotencyKey) headers["Idempotency-Key"] = String(idempotencyKey).slice(0, 64);
-  const upstream = await fetch(`${API_BASE}/cvs/api/v1/orders`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ offer, qty, submit: true }),
+async function fetchChevronOffersUpstream() {
+  return fetchRewardsOffersUpstream(API_BASE, API_KEY, "chevron");
+}
+
+function mapChevronOffersForStore(woolixOffers, chevronCfg) {
+  return (woolixOffers || []).map((o) => {
+    const price = customerPriceForChevronOffer(o, chevronCfg);
+    const avail = o.available != null ? Number(o.available) : null;
+    const row = {
+      offer: String(o.offer ?? CHEVRON_OFFER_CODE),
+      label: o.label || "Chevron & Texaco Rewards account",
+      price,
+      available: avail,
+      max_qty: o.max_qty != null ? Number(o.max_qty) : 20,
+      sold_out: false,
+    };
+    row.sold_out = isCvsOfferSoldOut(row);
+    return row;
   });
-  const data = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) {
-    const err = new Error(data.error || data.message || `Woolix CVS HTTP ${upstream.status}`);
-    err.code = data.code || data.error;
-    err.status = upstream.status;
-    throw err;
-  }
-  return data;
 }
 
 async function fetchWoolixOrder(jobId) {
@@ -1400,6 +1429,126 @@ app.post("/api/cvs/purchase", async (req, res) => {
   }
 });
 
+app.get("/api/chevron/offers", async (_req, res) => {
+  const woolix = await fetchChevronOffersUpstream();
+  if (!woolix.ok) {
+    res
+      .status(woolix.status === 503 ? 503 : 502)
+      .json({ error: woolix.error || "Could not load Chevron & Texaco offers" });
+    return;
+  }
+  const chevronCfg = mergeChevronConfig(readStoreConfig().chevron);
+  const offers = mapChevronOffersForStore(woolix.data.offers, chevronCfg);
+  res.json({ ok: true, offers });
+});
+
+app.post("/api/chevron/purchase", async (req, res) => {
+  const cfg = readStoreConfig();
+  const balCfg = mergePayments(cfg.payments).balance;
+  if (balCfg.enabled === false) {
+    res.status(400).json({ error: "Pay with balance is not enabled." });
+    return;
+  }
+  const user = requireSessionUser(req, res);
+  if (!user) return;
+  const body = req.body || {};
+  const offer = String(body.offer || CHEVRON_OFFER_CODE).toLowerCase();
+  const qty = Math.max(1, Math.min(20, Math.floor(Number(body.qty) || 1)));
+  if (offer !== CHEVRON_OFFER_CODE) {
+    res.status(400).json({ error: "Invalid Chevron & Texaco offer." });
+    return;
+  }
+  const woolix = await fetchChevronOffersUpstream();
+  if (!woolix.ok) {
+    res.status(502).json({ error: woolix.error || "Could not verify offer" });
+    return;
+  }
+  const row = (woolix.data.offers || []).find((o) => String(o.offer) === CHEVRON_OFFER_CODE);
+  if (!row) {
+    res.status(404).json({ error: "Chevron & Texaco rewards are not available right now." });
+    return;
+  }
+  if (row.available === 0) {
+    res.status(409).json({ error: "Sold out." });
+    return;
+  }
+  const chevronCfg = mergeChevronConfig(cfg.chevron);
+  const unit = customerPriceForChevronOffer(row, chevronCfg);
+  const total = roundPrice(unit * qty);
+  if (total <= 0) {
+    res
+      .status(400)
+      .json({ error: "Invalid customer price — check Chevron pricing in admin." });
+    return;
+  }
+  let deducted = false;
+  try {
+    deductBalance(
+      DATA_DIR,
+      user.id,
+      total,
+      `Chevron & Texaco Rewards × ${qty}`,
+    );
+    deducted = true;
+    const bought = await purchaseCvsFromWoolix(getChevronPurchaseCtx(), offer, qty);
+    const { order, woolixOrderId, coupons, st, woolixCost, creditsUsed, creditsRemaining } = bought;
+    if (!coupons.length) {
+      console.warn("Chevron purchase: no coupons in Woolix response", {
+        woolixOrderId,
+        status: order.status,
+      });
+    }
+    upsertOrder(DATA_DIR, {
+      id: randomUUID(),
+      logged_at: new Date().toISOString(),
+      job_id: woolixOrderId,
+      woolix_cvs_order_id: woolixOrderId,
+      status: st === "partial" ? "queued" : "confirmed",
+      brand: "chevron",
+      brand_name: "Chevron & Texaco",
+      store_name: "Rewards",
+      items_summary: order.label || `Chevron & Texaco Rewards × ${bought.qty}`,
+      cvs_label: order.label || "Chevron & Texaco Rewards",
+      payment_method: "balance",
+      balance_charged: total,
+      customer_total: moneyUsd(total),
+      woolix_cost_usd: woolixCost > 0 ? woolixCost : null,
+      api_subtotal: woolixCost > 0 ? moneyUsd(woolixCost) : null,
+      credits_used: creditsUsed,
+      credits_remaining: creditsRemaining,
+      user_id: user.id,
+      user_email: user.email,
+      cvs_coupons: coupons,
+    });
+    syncUsersToStoreConfig();
+    const fresh = publicUser(findUserById(DATA_DIR, user.id));
+    res.json({
+      ok: true,
+      status: order.status,
+      order_id: woolixOrderId,
+      coupons,
+      pending_coupons: !coupons.length,
+      total,
+      unit_price: unit,
+      balance: fresh?.balance ?? 0,
+    });
+  } catch (e) {
+    if (deducted) {
+      try {
+        creditBalance(DATA_DIR, user.id, total, "Chevron purchase failed — refund");
+        syncUsersToStoreConfig();
+      } catch {
+        /* */
+      }
+    }
+    const code = e.message === "Insufficient balance." ? 402 : e.status || 502;
+    res.status(code).json({
+      error: e.message || "Chevron & Texaco purchase failed",
+      code: e.code || null,
+    });
+  }
+});
+
 app.get("/api/orders/mine", (req, res) => {
   const user = requireSessionUser(req, res);
   if (!user) return;
@@ -1867,6 +2016,43 @@ app.get("/api/admin/cvs/offers", async (req, res) => {
   res.json({ ok: true, byOffer });
 });
 
+app.get("/api/admin/chevron/offers", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const woolix = await fetchChevronOffersUpstream();
+  if (!woolix.ok) {
+    res
+      .status(woolix.status === 503 ? 503 : 502)
+      .json({ error: woolix.error || "Could not load Chevron & Texaco offers" });
+    return;
+  }
+  const chevronCfg = mergeChevronConfig(readStoreConfig().chevron);
+  const byOffer = {};
+  for (const o of woolix.data.offers || []) {
+    const key = String(o.offer ?? CHEVRON_OFFER_CODE);
+    byOffer[key] = {
+      cost: woolixOfferCostUsd(o, woolixCreditUsdRate()),
+      creditsPerCoupon: cvsCreditsPerCoupon(o),
+      customerPrice: customerPriceForChevronOffer(o, chevronCfg),
+      available: o.available != null ? Number(o.available) : null,
+      label: o.label || "Chevron & Texaco Rewards account",
+    };
+  }
+  if (!Object.keys(byOffer).length) {
+    const cost = woolixOfferCostUsd({ offer: CHEVRON_OFFER_CODE }, woolixCreditUsdRate());
+    byOffer[CHEVRON_OFFER_CODE] = {
+      cost,
+      creditsPerCoupon: cvsCreditsPerCoupon({}),
+      customerPrice: customerPriceForChevronOffer({ offer: CHEVRON_OFFER_CODE }, chevronCfg),
+      available: null,
+      label: "Chevron & Texaco Rewards account",
+    };
+  }
+  res.json({ ok: true, byOffer });
+});
+
 /** Re-read Woolix CVS order and estimate validity from expiration (no register check API). */
 app.post("/api/admin/cvs/check", async (req, res) => {
   if (!adminOk(req)) {
@@ -1878,10 +2064,15 @@ app.post("/api/admin/cvs/check", async (req, res) => {
     res.status(400).json({ error: "order_id required (e.g. cvs_…)" });
     return;
   }
-  const woolix = await fetchCvsWoolixOrderById(orderId);
+  const loggedHint = readOrders().find(
+    (o) =>
+      String(o.job_id) === orderId || String(o.woolix_cvs_order_id || "") === orderId,
+  );
+  const segment = rewardsSegmentForOrder(loggedHint || { brand: "cvs" });
+  const woolix = await fetchRewardsWoolixOrderById(API_BASE, API_KEY, segment, orderId);
   if (!woolix.ok) {
     res.status(woolix.status === 404 ? 404 : 502).json({
-      error: woolix.error || "Could not load CVS order from Woolix",
+      error: woolix.error || "Could not load rewards order from Woolix",
     });
     return;
   }
@@ -1924,10 +2115,22 @@ app.get("/api/admin/shop", async (req, res) => {
   }
   const woolixSnap = woolixSummary();
   const upstream = await fetchCvsOffersUpstream();
+  const chevronUpstream = await fetchChevronOffersUpstream();
   if (!upstream.ok) {
     res.status(upstream.status === 503 ? 503 : 502).json({ error: upstream.error || "Could not load CVS offers" });
     return;
   }
+  const chevronOffers = chevronUpstream.ok
+    ? mapChevronOffersForStore(chevronUpstream.data.offers, mergeChevronConfig(readStoreConfig().chevron)).map(
+        (o) => ({
+          ...o,
+          cost: woolixOfferCostUsd(
+            (chevronUpstream.data.offers || []).find((r) => String(r.offer) === String(o.offer)),
+            woolixCreditUsdRate(),
+          ),
+        }),
+      )
+    : [];
   const offers = (upstream.data.offers || []).map((o) => {
     const cost = woolixOfferCostUsd(o, woolixCreditUsdRate());
     const avail = o.available != null ? Number(o.available) : null;
@@ -1950,8 +2153,74 @@ app.get("/api/admin/shop", async (req, res) => {
       total_credits_used: woolixSnap.total_credits_used,
     },
     cvs: { offers: sortCvsOffersForDisplay(offers) },
+    chevron: { offers: chevronOffers, error: chevronUpstream.ok ? null : chevronUpstream.error || "Unavailable" },
     storefront_url: PUBLIC_ORIGIN || "",
   });
+});
+
+app.post("/api/admin/chevron/purchase", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const body = req.body || {};
+  const offer = String(body.offer || CHEVRON_OFFER_CODE).toLowerCase();
+  const qty = Number(body.qty) || 1;
+  const note = String(body.note || "").trim().slice(0, 120);
+  if (offer !== CHEVRON_OFFER_CODE) {
+    res.status(400).json({ error: "Invalid Chevron & Texaco offer." });
+    return;
+  }
+  try {
+    const bought = await purchaseCvsFromWoolix(getChevronPurchaseCtx(), offer, qty);
+    const { order, woolixOrderId, coupons, st, woolixCost, creditsUsed, creditsRemaining } = bought;
+    const adminEmail = String(body.admin_email || "admin").trim() || "admin";
+    upsertOrder(DATA_DIR, {
+      id: randomUUID(),
+      logged_at: new Date().toISOString(),
+      job_id: woolixOrderId,
+      woolix_cvs_order_id: woolixOrderId,
+      status: st === "partial" ? "queued" : "confirmed",
+      brand: "chevron",
+      brand_name: "Chevron & Texaco",
+      store_name: "Rewards",
+      items_summary:
+        order.label ||
+        `Chevron & Texaco Rewards × ${bought.qty}${note ? ` (${note})` : ""}`,
+      cvs_label: order.label || "Chevron & Texaco Rewards",
+      payment_method: "woolix_credits",
+      buyer: "admin",
+      balance_charged: 0,
+      customer_total: woolixCost > 0 ? moneyUsd(woolixCost) : null,
+      woolix_cost_usd: woolixCost > 0 ? woolixCost : null,
+      api_subtotal: woolixCost > 0 ? moneyUsd(woolixCost) : null,
+      credits_used: creditsUsed,
+      credits_remaining: creditsRemaining,
+      user_email: adminEmail,
+      cvs_coupons: coupons,
+    });
+    try {
+      await pollWoolixCreditsLive();
+    } catch {
+      /* */
+    }
+    res.json({
+      ok: true,
+      status: order.status,
+      order_id: woolixOrderId,
+      coupons,
+      pending_coupons: !coupons.length,
+      woolix_cost_usd: woolixCost,
+      credits_used: creditsUsed,
+      credits_remaining: creditsRemaining,
+    });
+  } catch (e) {
+    const code = e.status || 502;
+    res.status(code).json({
+      error: e.message || "Chevron & Texaco purchase failed",
+      code: e.code || null,
+    });
+  }
 });
 
 app.post("/api/admin/cvs/purchase", async (req, res) => {
@@ -2035,6 +2304,14 @@ app.put("/api/admin/config", (req, res) => {
   if (body.cvs != null) {
     try {
       body.cvs = normalizeCvsPurchasePatch(body.cvs);
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+      return;
+    }
+  }
+  if (body.chevron != null) {
+    try {
+      body.chevron = normalizeChevronPurchasePatch(body.chevron);
     } catch (e) {
       res.status(400).json({ error: e.message });
       return;
