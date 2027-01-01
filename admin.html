@@ -544,8 +544,16 @@ function creditsDisplay(o){
 }
 function userLabel(u){
   const nm=(u.name||"").trim();
-  if(nm&&nm.toLowerCase()!==u.email.toLowerCase())return nm;
-  return u.email.split("@")[0];
+  if(nm)return nm;
+  if(u.username)return u.username;
+  if(u.email)return u.email.split("@")[0];
+  return "Customer";
+}
+function userMetaLine(u){
+  const parts=[];
+  if(u.username)parts.push("@"+u.username);
+  if(u.email)parts.push(u.email);
+  return parts.join(" · ")||"—";
 }
 function avatarLetter(u){return esc((userLabel(u)[0]||"?").toUpperCase());}
 function npFullyPaid(st){
@@ -882,7 +890,7 @@ async function selectUser(id){
     card.innerHTML=`
       <div class="admin-wallet-head">
         <span class="admin-avatar">${avatarLetter(user)}</span>
-        <div class="who"><h4>${esc(userLabel(user))}</h4><div class="meta">${esc(user.email)}</div></div>
+        <div class="who"><h4>${esc(userLabel(user))}</h4><div class="meta">${esc(userMetaLine(user))}</div></div>
       </div>
       <div class="admin-wallet-body">
         <div class="admin-wallet-label">AioGrub wallet</div>

@@ -833,8 +833,11 @@ app.get("/api/bootstrap", (_req, res) => {
 app.post("/api/auth/register", (req, res) => {
   const body = req.body || {};
   try {
+    const login = String(body.login || body.email || body.username || "").trim();
     const row = createUser(DATA_DIR, {
+      login,
       email: body.email,
+      username: body.username,
       password: body.password,
       name: body.name,
     });
@@ -850,7 +853,8 @@ app.post("/api/auth/register", (req, res) => {
 app.post("/api/auth/login", (req, res) => {
   const body = req.body || {};
   try {
-    const row = authenticateUser(DATA_DIR, body.email, body.password);
+    const login = String(body.login || body.email || body.username || "").trim();
+    const row = authenticateUser(DATA_DIR, login, body.password);
     const token = signSessionToken(row.id);
     res.setHeader("Set-Cookie", sessionCookieHeader(token, httpsRequest(req)));
     res.json({ ok: true, user: publicUser(row) });
