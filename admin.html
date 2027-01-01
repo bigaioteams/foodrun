@@ -1049,9 +1049,7 @@ function cvsRetailPreview(denom,prices,markup){
   const fixed=cvsFixedOverride(prices,denom);
   if(fixed!=null)return fixed;
   const key=String(denom);
-  const row=cvsAdminCosts[key];
-  if(row&&row.customerPrice!=null&&Number.isFinite(Number(row.customerPrice)))return Number(row.customerPrice);
-  const cost=Number(row?.cost);
+  const cost=Number(cvsAdminCosts[key]?.cost);
   if(!Number.isFinite(cost)||cost<=0)return null;
   const m=Number(markup);
   const pct=Number.isFinite(m)?m:0;
@@ -1093,6 +1091,7 @@ async function loadCvsAdminCosts(opts={}){
     cvsAdminCosts=r.byOffer||{};
     if(errEl){errEl.classList.add("hidden");errEl.textContent="";}
     const cfg=await api("/api/admin/config").catch(()=>null);
+    if(cfg?.cvs?.markupPercent!=null)$("#cvsmarkup").value=cfg.cvs.markupPercent;
     renderCvsDenomInputs(cfg?.cvs?.prices||{});
     if(!opts.silent)toast("CVS costs updated");
   }catch(e){
@@ -1133,9 +1132,7 @@ function chevronFixedOverride(prices){
 function chevronRetailPreview(prices,markup){
   const fixed=chevronFixedOverride(prices);
   if(fixed!=null)return fixed;
-  const row=chevronAdminCosts[CHEVRON_OFFER_KEY];
-  if(row&&row.customerPrice!=null&&Number.isFinite(Number(row.customerPrice)))return Number(row.customerPrice);
-  const cost=Number(row?.cost);
+  const cost=Number(chevronAdminCosts[CHEVRON_OFFER_KEY]?.cost);
   if(!Number.isFinite(cost)||cost<=0)return null;
   const m=Number(markup);
   const pct=Number.isFinite(m)?m:0;
@@ -1252,7 +1249,7 @@ async function boot(){
     const cfg=await api("/api/admin/config");
     $("#sdisc").value=cfg.discount??50;
     const cvs=cfg.cvs||{};
-    $("#cvsmarkup").value=cvs.markupPercent??0;
+    $("#cvsmarkup").value=cvs.markupPercent??400;
     renderCvsDenomInputs(cvs.prices||{});
     void loadCvsAdminCosts({silent:true});
     const chevron=cfg.chevron||{};

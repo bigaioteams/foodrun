@@ -294,7 +294,11 @@ function readStoreConfig() {
     c.chevron = mergeChevronConfig(c.chevron);
     return c;
   } catch {
-    return { payments: defaultPayments() };
+    return {
+      payments: defaultPayments(),
+      cvs: mergeCvsConfig({}),
+      chevron: mergeChevronConfig({}),
+    };
   }
 }
 function writeStoreConfig(patch) {
@@ -674,6 +678,14 @@ function canAccessOrderJob(req, res, jobId) {
 
 async function fetchCvsOffersUpstream() {
   return fetchRewardsOffersUpstream(API_BASE, API_KEY, "cvs");
+}
+
+function cvsListCreditUsd(woolixData, offerRow) {
+  const fromList = Number(woolixData?.credit_usd);
+  if (Number.isFinite(fromList) && fromList > 0) return fromList;
+  const fromRow = Number(offerRow?.credit_usd);
+  if (Number.isFinite(fromRow) && fromRow > 0) return fromRow;
+  return woolixCreditUsdRate();
 }
 
 async function fetchChevronOffersUpstream() {
@@ -1323,7 +1335,7 @@ app.get("/api/cvs/offers", async (_req, res) => {
   }
   const cvsCfg = mergeCvsConfig(readStoreConfig().cvs);
   const offers = (woolix.data.offers || []).map((o) => {
-    const price = customerPriceForOffer(o, cvsCfg);
+    const price = customerPriceForOffer(o, cvsCfg, cvsListCreditUsd(woolix.data, o));
     const avail = o.available != null ? Number(o.available) : null;
     const row = {
       offer: o.offer,
@@ -1370,7 +1382,7 @@ app.post("/api/cvs/purchase", async (req, res) => {
     return;
   }
   const cvsCfg = mergeCvsConfig(cfg.cvs);
-  const unit = customerPriceForOffer(row, cvsCfg);
+  const unit = customerPriceForOffer(row, cvsCfg, cvsListCreditUsd(woolix.data, row));
   const total = roundPrice(unit * qty);
   if (total <= 0) {
     res.status(400).json({ error: "This item is not available for purchase right now." });
@@ -2014,11 +2026,12 @@ app.get("/api/admin/cvs/offers", async (req, res) => {
   for (const o of woolix.data.offers || []) {
     const denom = Number(o.offer);
     if (!Number.isFinite(denom) || denom <= 0) continue;
-    const cost = woolixOfferCostUsd(o, woolixCreditUsdRate());
+    const rate = cvsListCreditUsd(woolix.data, o);
+    const cost = woolixOfferCostUsd(o, rate);
     byOffer[String(denom)] = {
       cost,
       creditsPerCoupon: cvsCreditsPerCoupon(o),
-      customerPrice: customerPriceForOffer(o, cvsCfg),
+      customerPrice: customerPriceForOffer(o, cvsCfg, rate),
       available: o.available != null ? Number(o.available) : null,
     };
   }
@@ -2141,7 +2154,7 @@ app.get("/api/admin/shop", async (req, res) => {
       )
     : [];
   const offers = (upstream.data.offers || []).map((o) => {
-    const cost = woolixOfferCostUsd(o, woolixCreditUsdRate());
+    const cost = woolixOfferCostUsd(o, cvsListCreditUsd(upstream.data, o));
     const avail = o.available != null ? Number(o.available) : null;
     const row = {
       offer: o.offer,
