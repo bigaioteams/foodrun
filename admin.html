@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=order-profit1">
+<link rel="stylesheet" href="foodrun.css?v=orders-fit1">
 </head>
 <body class="admin-body">
 
@@ -599,8 +599,11 @@ function adminOrderStatusBadge(o){
   return "";
 }
 function orderTable(rows){
-  return `<table class="admin-table admin-table-orders"><thead><tr>
-    <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>Customer paid</th><th>Profit</th><th>API sub</th><th>Restaurant</th><th>Pay</th><th>Customer</th><th>Actions</th>
+  return `<table class="admin-table admin-table-orders"><colgroup>
+    <col class="col-when"><col class="col-st"><col class="col-cr"><col class="col-cost"><col class="col-paid"><col class="col-profit">
+    <col class="col-api"><col class="col-store"><col class="col-pay"><col class="col-user"><col class="col-act">
+  </colgroup><thead><tr>
+    <th>When</th><th>Status</th><th>Cr</th><th>Cost</th><th>Paid</th><th>Profit</th><th>API</th><th>Store</th><th>Pay</th><th>User</th><th></th>
   </tr></thead><tbody>${rows.map(o=>{
     const stLabel=adminOrderStatusLabel(o);
     const badge=adminOrderStatusBadge(o);
@@ -608,9 +611,10 @@ function orderTable(rows){
     const cid=o.crypto_checkout_id||"";
     const showConfirm=cryptoNeedsAdminAction(o);
     const actLabel=o.job_id?"Confirm payment":"Confirm & place";
-    const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm" data-confirm-crypto="${esc(cid)}" title="Refresh NOWPayments and place if needed" style="font-size:12px;padding:6px 10px;white-space:nowrap">${actLabel}</button>`:"";
-    const force=!o.job_id&&cid?`<button type="button" class="btn crypto-force" data-force-crypto="${esc(cid)}" title="Place Woolix order without waiting on NOWPayments" style="font-size:11px;padding:6px 10px">Force place</button>`:"";
-    const details=o.job_id?`<button type="button" class="btn order-details" data-view-job="${esc(o.job_id)}" style="font-size:12px;padding:6px 10px;white-space:nowrap">Order &amp; receipt</button>`:"";
+    const actShort=o.job_id?"Confirm":"Place";
+    const act=showConfirm?`<button type="button" class="btn ghost crypto-confirm admin-act-btn" data-confirm-crypto="${esc(cid)}" title="${esc(actLabel)} — refresh NOWPayments">${esc(actShort)}</button>`:"";
+    const force=!o.job_id&&cid?`<button type="button" class="btn crypto-force admin-act-btn" data-force-crypto="${esc(cid)}" title="Force place without NOWPayments">Force</button>`:"";
+    const details=o.job_id?`<button type="button" class="btn order-details admin-act-btn" data-view-job="${esc(o.job_id)}" title="Order details &amp; receipt">Receipt</button>`:"";
     const actions=(act||details||force)?`<div class="admin-order-actions">${details}${act}${force}</div>`:"";
     const cr=creditsDisplay(o);
     const crEst=!Number(o.credits_used)&&String(cr).startsWith("~");
@@ -623,8 +627,8 @@ function orderTable(rows){
     <td>${adminProfitCell(o)}</td>
     <td><strong>${esc(o.api_subtotal||o.subtotal||"—")}</strong></td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<span class="admin-td-meta">${esc(o.store_name)}</span>`:""}</td>
-    <td>${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<span class="admin-td-meta">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · ${esc(o.nowpayments_payment_id)}`:""}</span>`:""}${o.crypto_payment_status?`<span class="admin-td-meta">NP ${esc(o.crypto_payment_status)}</span>`:""}</td>
-    <td>${esc(o.user_email||o.customer_name||"—")}</td>
+    <td class="admin-td-pay">${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&o.crypto_payment_status?`<span class="admin-td-meta">${esc(o.crypto_payment_status)}</span>`:""}</td>
+    <td class="admin-td-user" title="${esc(o.user_email||o.customer_name||"")}">${esc(o.user_email||o.customer_name||"—")}</td>
     <td class="admin-order-act">${actions}</td>
   </tr>`;}).join("")}</tbody></table>`;
 }
