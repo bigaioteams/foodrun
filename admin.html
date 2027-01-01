@@ -733,9 +733,20 @@ function adminDetailRows(d){
   ].filter(([,v])=>v!=null&&v!==""&&v!=="—");
 }
 function adminCvsCouponTitle(c,title){
-  if(c?.label)return c.label;
-  if(c?.offer!=null)return `CVS $${c.offer} off`;
-  return title||"CVS coupon";
+  const lbl=String(c?.label||"").trim();
+  const chevron=String(c?.offer??"").toLowerCase()==="chevron"||(c?.email||c?.password)&&!c?.extracare_number;
+  const fb=title||(chevron?"Chevron & Texaco Rewards account":"CVS coupon");
+  if(lbl){
+    if(chevron&&/cvs/i.test(lbl))return fb;
+    return lbl;
+  }
+  const off=c?.offer;
+  if(off!=null&&off!==""){
+    const n=Number(off);
+    if(Number.isFinite(n)&&n>0&&!chevron)return `CVS $${n} off`;
+    if(String(off).toLowerCase()==="chevron")return fb;
+  }
+  return fb;
 }
 function adminFormatCvsCouponPlain(c,title){
   const lines=[adminCvsCouponTitle(c,title)];
@@ -743,7 +754,6 @@ function adminFormatCvsCouponPlain(c,title){
   const phone=c.phone||"";
   const exp=c.expiration||c.expiration_date||"";
   const barcode=c.barcode_url||"";
-  if(ec)lines.push(`ExtraCare #: ${ec}`);
   if(phone)lines.push(`Phone: ${phone}`);
   if(c.email)lines.push(`Email: ${c.email}`);
   if(c.password)lines.push(`Password: ${c.password}`);

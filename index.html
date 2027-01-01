@@ -435,7 +435,7 @@ function rewardsOrderDetailHtml(order,coupons){
       <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.job_id||"")}</code></span></div>
     </div>
     <p class="payhint" style="margin:12px 0 8px;font-size:12px">${chevron?"Sign in to Chevron or Texaco Rewards with the credentials below.":"Use ExtraCare # or phone at CVS · open barcode image at checkout."} Saved under <strong>Track order</strong>.</p>
-    ${coupons.length?cvsCouponsBlock(coupons,o.cvs_label):'<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>'}`;
+    ${coupons.length?cvsCouponsBlock(coupons,o.cvs_label,rewardsCouponOptsForOrder(o)):'<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>'}`;
 }
 function cvsOrderDetailHtml(order,coupons){return rewardsOrderDetailHtml(order,coupons);}
 function openCustomerOrderDetail(jobId){
@@ -448,7 +448,9 @@ function openCustomerOrderDetail(jobId){
       if(d.rewards||d.cvs||d.chevron||d.order?.brand==="cvs"||d.order?.brand==="chevron"){
         const coupons=d.cvs_coupons||[];
         ord.innerHTML=rewardsOrderDetailHtml(d.order||{},coupons);
-        bindCvsCouponActions(ord,coupons,d.order?.cvs_label);
+        const copts=rewardsCouponOptsForOrder(d.order||{});
+        const cfb=copts.rewardsKind==="chevron"?"Chevron & Texaco Rewards account":d.order?.cvs_label;
+        bindCvsCouponActions(ord,coupons,cfb,copts);
         return;
       }
       ord.innerHTML=orderDetailPanelHtml(d);
@@ -1482,49 +1484,92 @@ $("#keybtn").onclick=openKey;
 $("#cvspromo")?.addEventListener("click",openCvsCoupons);
 $("#chevronpromo")?.addEventListener("click",openChevronRewards);
 
-function cvsCouponTitle(c,fallback){
-  if(c?.label)return c.label;
-  if(c?.offer!=null)return `CVS $${c.offer} off`;
-  return fallback||"CVS coupon";
+function isChevronRewardCoupon(c){
+  if(!c||typeof c!=="object")return false;
+  if(String(c.offer??"").toLowerCase()==="chevron")return true;
+  if((c.email||c.password)&&!c.extracare_number&&!c.extracare)return true;
+  return false;
 }
-function formatCvsCouponPlain(c,fallback){
-  const lines=[cvsCouponTitle(c,fallback)];
+function rewardsCouponTitle(c,fallback,opts={}){
+  const chevron=opts.rewardsKind==="chevron"||isChevronRewardCoupon(c);
+  const fb=fallback||(chevron?"Chevron & Texaco Rewards account":"CVS coupon");
+  const lbl=String(c?.label||"").trim();
+  if(lbl){
+    if(chevron&&/cvs/i.test(lbl)&&/chevron/i.test(lbl))return fb;
+    if(chevron&&/^cvs\s/i.test(lbl))return fb;
+    return lbl;
+  }
+  const off=c?.offer;
+  if(off!=null&&off!==""){
+    const n=Number(off);
+    if(Number.isFinite(n)&&n>0&&!chevron)return `CVS $${n} off`;
+    if(String(off).toLowerCase()==="chevron")return fb;
+  }
+  return fb;
+}
+function cvsCouponTitle(c,fallback,opts={}){
+  return rewardsCouponTitle(c,fallback,opts);
+}
+function formatCvsCouponPlain(c,fallback,opts={}){
+  const lines=[rewardsCouponTitle(c,fallback,opts)];
   const ec=c.extracare_number||c.extracare||"";
   const phone=c.phone||"";
+  const email=c.email||"";
+  const pass=c.password||"";
+  const reward=c.reward||"";
+  const loc=c.location_check||"";
   const exp=c.expiration||c.expiration_date||"";
   const barcode=c.barcode_url||"";
-  if(ec)lines.push(`ExtraCare #: ${ec}`);
   if(phone)lines.push(`Phone: ${phone}`);
+  if(email)lines.push(`Email: ${email}`);
+  if(pass)lines.push(`Password: ${pass}`);
+  if(reward)lines.push(`Reward: ${reward}`);
+  if(loc)lines.push(`Location check: ${loc}`);
+  if(ec)lines.push(`ExtraCare #: ${ec}`);
   if(exp)lines.push(`Expires: ${exp}`);
   if(barcode)lines.push(`Barcode: ${barcode}`);
   return lines.join("\n");
 }
-function formatAllCvsCouponsPlain(coupons,fallback){
-  return (coupons||[]).map(c=>formatCvsCouponPlain(c,fallback)).join("\n\n");
+function formatAllCvsCouponsPlain(coupons,fallback,opts={}){
+  return (coupons||[]).map(c=>formatCvsCouponPlain(c,fallback,opts)).join("\n\n");
 }
-function cvsCopyAllBar(count){
+function cvsCopyAllBar(count,opts={}){
   if(!count)return "";
-  const n=count===1?"1 coupon":"all "+count;
+  const chevron=opts.rewardsKind==="chevron";
+  const unit=chevron?"account":"coupon";
+  const n=count===1?`1 ${unit}`:`all ${count}`;
+  const hint=chevron
+    ?"Phone, email, password, reward, station locator, expiry — blank line between accounts"
+    :"ExtraCare #, phone, expiry, and barcode link — blank line between coupons";
   return `<div class="cvs-copyall-bar">
     <button type="button" class="btn cvs-copyall-btn">Copy ${n} at once</button>
-    <span class="payhint cvs-copyall-hint">ExtraCare #, phone, expiry, and barcode link — blank line between coupons</span>
+    <span class="payhint cvs-copyall-hint">${hint}</span>
   </div>`;
 }
-function bindCvsCopyAll(container,coupons,fallback){
+function bindCvsCopyAll(container,coupons,fallback,opts={}){
   const btn=container?.querySelector(".cvs-copyall-btn");
   if(!btn||!coupons?.length)return;
   btn.onclick=()=>{
-    const text=formatAllCvsCouponsPlain(coupons,fallback);
-    void copyText(text,coupons.length>1?`Copied ${coupons.length} coupons`:"Copied coupon");
+    const text=formatAllCvsCouponsPlain(coupons,fallback,opts);
+    const chevron=opts.rewardsKind==="chevron";
+    void copyText(text,coupons.length>1
+      ?`Copied ${coupons.length} ${chevron?"accounts":"coupons"}`
+      :`Copied ${chevron?"account":"coupon"}`);
   };
 }
-function cvsCouponsBlock(coupons,fallback){
+function cvsCouponsBlock(coupons,fallback,opts={}){
   if(!coupons?.length)return "";
-  return `${cvsCopyAllBar(coupons.length)}${cvsCouponsHtml(coupons,fallback)}`;
+  return `${cvsCopyAllBar(coupons.length,opts)}${cvsCouponsHtml(coupons,fallback,opts)}`;
 }
-function bindCvsCouponActions(container,coupons,fallback){
+function bindCvsCouponActions(container,coupons,fallback,opts={}){
   bindCvsCopyButtons(container);
-  bindCvsCopyAll(container,coupons,fallback);
+  bindCvsCopyAll(container,coupons,fallback,opts);
+}
+function rewardsCouponOptsForOrder(o){
+  if(isChevronRewardsOrder(o))return {rewardsKind:"chevron"};
+  if(o&&(o.brand==="chevron"||String(o.brand_name||"").toLowerCase().includes("chevron")))
+    return {rewardsKind:"chevron"};
+  return {};
 }
 function cvsDetailRow(label,value){
   if(value==null||value==="")return "";
@@ -1533,10 +1578,10 @@ function cvsDetailRow(label,value){
     <strong class="cvs-dl-v">${esc(v)}</strong>
     <button type="button" class="btn ghost cvs-copy-sm" data-cvs-copy="${esc(v)}">Copy</button></div>`;
 }
-function cvsCouponsHtml(coupons,defaultTitle){
+function cvsCouponsHtml(coupons,defaultTitle,opts={}){
   if(!Array.isArray(coupons)||!coupons.length)return "";
   return `<div class="cvs-codes">${coupons.map(c=>{
-    const title=cvsCouponTitle(c,defaultTitle);
+    const title=rewardsCouponTitle(c,defaultTitle,opts);
     const ec=c.extracare_number||c.extracare||"";
     const phone=c.phone||"";
     const exp=c.expiration||c.expiration_date||"";
@@ -1756,7 +1801,7 @@ function renderCvsCodesOnlySheet(d,opts={}){
       <div class="cvs-codes-sheet rewards-delivery-body">
         <p class="payhint good" style="margin:0 0 8px">Charged ${money(d.total)} · ${chevron?"sign in to Chevron or Texaco Rewards with the details below":"use before expiry at CVS"}</p>
         <p class="payhint" style="margin:0 0 12px;font-size:12px">Saved under <strong>Track order</strong> · <code>${esc(d.order_id||"")}</code></p>
-        ${cvsCouponsBlock(coupons)}
+        ${cvsCouponsBlock(coupons,chevron?"Chevron & Texaco Rewards account":undefined,{rewardsKind:chevron?"chevron":undefined})}
         <div class="btnrow" style="margin-top:14px">
           <button type="button" class="btn" id="cvsdone">Done</button>
           <button type="button" class="btn ghost" id="cvsanother">${chevron?"Buy another account":"Buy more coupons"}</button>
@@ -1766,7 +1811,9 @@ function renderCvsCodesOnlySheet(d,opts={}){
   sheet(body,()=>{
     const root=$("#sheet");
     root?.classList.add("sheet-cvs","sheet-cvs-codes","sheet-rewards",chevron?"sheet-rewards-chevron":"sheet-rewards-cvs");
-    if(coupons.length)bindCvsCouponActions(root,coupons);
+    const copts={rewardsKind:chevron?"chevron":undefined};
+  const cfb=chevron?"Chevron & Texaco Rewards account":undefined;
+    if(coupons.length)bindCvsCouponActions(root,coupons,cfb,copts);
     else bindCvsReloadPending(d,root);
     root?.querySelector("#cvsdone")?.addEventListener("click",closeSheet);
     root?.querySelector("#cvsanother")?.addEventListener("click",()=>(chevron?openChevronRewards():openCvsCoupons()));
@@ -1790,8 +1837,9 @@ function showCvsDeliveryResult(d){
   res.innerHTML=`
     <p class="payhint good" style="margin:0 0 10px">Delivered · charged ${money(d.total)}</p>
     <p class="payhint" style="margin:0 0 8px;font-size:12px">Saved to <strong>Track order</strong> · order <code>${esc(d.order_id||"")}</code></p>
-    ${cvsCouponsBlock(coupons)}`;
-  bindCvsCouponActions(res,coupons);
+    ${cvsCouponsBlock(coupons,undefined,isChevronRewardCoupon(coupons[0])?{rewardsKind:"chevron"}:{})}`;
+  const chev=isChevronRewardCoupon(coupons[0]);
+  bindCvsCouponActions(res,coupons,chev?"Chevron & Texaco Rewards account":undefined,chev?{rewardsKind:"chevron"}:{});
   res.scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function openChevronRewards(){
