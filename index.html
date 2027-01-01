@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>FoodRun — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=20260101a">
+<link rel="stylesheet" href="foodrun.css?v=zip-closed1">
 </head>
 <body>
 
@@ -186,6 +186,14 @@ function filterAvailForZip(avail,zip){
     if(f.length)out[slug]=f;
   }
   return out;
+}
+/** Woolix: has_open_status only means hours exist — not that the store is open now. */
+function storeOpenNow(st){
+  return st!=null&&st.is_open_now===true;
+}
+function storesOpenCount(stores){return(stores||[]).filter(storeOpenNow).length;}
+function sortStoresOpenFirst(stores){
+  return(stores||[]).slice().sort((a,b)=>(storeOpenNow(b)?1:0)-(storeOpenNow(a)?1:0));
 }
 function updateHeroNearCount(n){
   const el=$("#herobrandmeta");
@@ -1709,21 +1717,29 @@ function renderBrands(){
     $("#brandgrid").innerHTML="";
     return;
   }
-  $("#brandhint").textContent=`${avail.length} chain${avail.length>1?"s":""} with locations within ~${MAX_STORE_DISTANCE_MI} mi of ${S.zip}. Pick one to see stores (sorted by distance).`;
-  $("#brandgrid").innerHTML=avail.map(b=>`
-    <button class="brand" data-slug="${b.slug}" style="${gradCss(b)}">
+  const closedN=avail.filter(b=>storesOpenCount(S.avail[b.slug])===0).length;
+  let hint=`${avail.length} chain${avail.length>1?"s":""} with locations within ~${MAX_STORE_DISTANCE_MI} mi of ${S.zip}. Pick one to see stores (open locations first).`;
+  if(closedN)hint+=` ${closedN} chain${closedN>1?"s are":" is"} closed right now — still listed so you can check hours.`;
+  $("#brandhint").textContent=hint;
+  $("#brandgrid").innerHTML=avail.map(b=>{
+    const chainStores=S.avail[b.slug]||[];
+    const openN=storesOpenCount(chainStores);
+    const allClosed=chainStores.length>0&&openN===0;
+    return `<button class="brand${allClosed?" brand-all-closed":""}" data-slug="${b.slug}" style="${gradCss(b)}">
       <div class="top">
         <div class="mark">${esc(b.mark)}${b.domain?`<img class="blogo" src="https://www.google.com/s2/favicons?domain=${b.domain}&sz=128" alt="" onerror="this.remove()">`:""}</div>
-        <div><h3>${esc(b.name)}</h3></div>
+        <div><h3>${esc(b.name)}</h3>${allClosed?`<p class="brand-open-note closed">Closed now</p>`:openN<chainStores.length?`<p class="brand-open-note">${openN} of ${chainStores.length} open</p>`:`<p class="brand-open-note open">Open now</p>`}</div>
         <span class="go" aria-hidden="true">→</span>
       </div>
       <div class="chips" style="margin-top:14px">
+        ${allClosed?`<span class="chip closed">Closed</span>`:openN===chainStores.length?`<span class="chip open-ok">Open now</span>`:`<span class="chip curbside">Some locations closed</span>`}
         <span class="chip deal">${b.slug==="7now"?"$10 off orders $15+":discountPct()+"% off menu"}</span>
         ${b.fulfill.map(f=>`<span class="chip ${f}">${f==="pickup"?"Pickup":f==="delivery"?"Delivery":"Curbside"}</span>`).join("")}
         <span class="chip limit">${b.min?money(b.min)+" min · ":""}${money(b.max)} max cart</span>
         ${b.note?`<span class="chip">${esc(b.note)}</span>`:""}
       </div>
-    </button>`).join("");
+    </button>`;
+  }).join("");
   $("#brandgrid").querySelectorAll(".brand").forEach(el=>el.onclick=()=>loadStores(el.dataset.slug));
 }
 
@@ -1737,10 +1753,10 @@ function loadStores(slug){
   $("#storelist").innerHTML=Array(4).fill('<div class="skel"></div>').join("");
   setStep(3);
   const cached=(S.avail||{})[slug];
-  if(cached){S.stores=cached;renderStores();return}
+  if(cached?.length){S.stores=sortStoresOpenFirst(cached);renderStores();}
   api(`/${slug}/api/v1/stores?zip=${encodeURIComponent(S.zip)}&limit=8`)
     .then(d=>{
-      S.stores=(DEMO&&slug==="fg")?DEMO_STORES:filterStoresNearZip((d&&d.stores)||[],S.zip);
+      S.stores=(DEMO&&slug==="fg")?DEMO_STORES:sortStoresOpenFirst(filterStoresNearZip((d&&d.stores)||[],S.zip));
       S.avail[slug]=S.stores;
       renderStores();
     })
@@ -1750,7 +1766,7 @@ function loadStores(slug){
 function renderStores(){
   if(!S.stores.length){$("#storelist").innerHTML='<p class="empty">No open locations found near this ZIP.</p>';return}
   $("#storelist").innerHTML=S.stores.map((st,i)=>{
-    const open=st.is_open_now||st.has_open_status;
+    const open=storeOpenNow(st);
     const chips=[];
     if(st.pickup_available!==false)chips.push('<span class="chip pickup">Pickup</span>');
     if(deliveryCapable(st))chips.push('<span class="chip delivery">Delivery</span>');
@@ -1776,6 +1792,7 @@ function applyMenu(d){
 }
 function openShop(st){
   if(S.brand?.orderingPaused){toast("This chain can't be ordered right now.",1);setStep(2);renderBrands();return}
+  if(!storeOpenNow(st)){toast("This location is closed right now — pick an open store or check hours.",1);return}
   S.store=st;S.menu=null;S.cat="all";S.menuQuery="";S.menuShow=MENU_CHUNK;S.cart=S.cart&&S.cart.length?S.cart:[];
   const _ms=$("#menusearch");if(_ms)_ms.value="";syncMenuSearchChrome();
   S.feeQuote=null;

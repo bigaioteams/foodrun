@@ -284,6 +284,12 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 .chip.curbside { color: var(--warn); border-color: rgba(251, 191, 36, 0.25); background: rgba(251, 191, 36, 0.06); }
 .chip.deal { color: var(--accent-hover); border-color: rgba(255, 92, 53, 0.3); background: var(--accent-muted); }
 .chip.limit { color: var(--text); }
+.chip.closed { color: var(--bad); border-color: rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.1); }
+.chip.open-ok { color: var(--good); border-color: rgba(61, 214, 140, 0.35); background: rgba(61, 214, 140, 0.08); }
+.brand-all-closed { opacity: 0.88; }
+.brand-open-note { margin: 4px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.brand-open-note.open { color: var(--good); }
+.brand-open-note.closed { color: var(--bad); }
 
 /* brands */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }

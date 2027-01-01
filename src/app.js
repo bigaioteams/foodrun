@@ -594,7 +594,7 @@ function renderStores() {
   }
   $("#storelist").innerHTML = S.stores
     .map((st, i) => {
-      const open = st.is_open_now || st.has_open_status;
+      const open = st != null && st.is_open_now === true;
       const chips = [];
       if (st.pickup_available !== false) chips.push('<span class="chip pickup">Pickup</span>');
       if (deliveryCapable(st)) chips.push('<span class="chip delivery">Delivery</span>');
