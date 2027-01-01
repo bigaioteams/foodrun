@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>AioGrub — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=aiogrub2">
+<link rel="stylesheet" href="foodrun.css?v=aiogrub3">
 </head>
 <body>
 
@@ -1619,7 +1619,7 @@ function rewardsFeaturedCardHtml(o,ix,kind){
       <span class="rewards-stock-pill">${esc(stockLbl)}</span>
     </div>
     <div class="rewards-featured-priceblock">
-      <span class="rewards-featured-each">per account</span>
+      <span class="rewards-featured-each">${chevron?"per account":"per coupon"}</span>
       <p class="rewards-featured-price">${money(price)}</p>
     </div>
     <div class="rewards-featured-actions">
@@ -1637,23 +1637,47 @@ function bindRewardsSheet(kind){
   const sh=$("#sheet");
   sh?.classList.add("sheet-rewards",kind==="chevron"?"sheet-rewards-chevron":"sheet-rewards-cvs");
 }
-function cvsOfferCardHtml(o,ix){
-  const label=o.label||(`$${o.offer} off CVS`);
+function rewardsOfferRowFromBtn(btn){
+  return btn.closest(".rewards-coupon-card,.rewards-featured,.cvs-offer");
+}
+function bindRewardsBuyHandlers(root,purchaseFn){
+  (root||document).querySelectorAll("[data-cvs-buy]").forEach(btn=>{
+    btn.onclick=()=>{
+      const row=rewardsOfferRowFromBtn(btn);
+      const ix=row?.dataset.i;
+      const qty=Math.max(1,Math.min(20,Number($("#cvsqty"+ix)?.value)||1));
+      const raw=btn.dataset.cvsBuy;
+      const offer=/^\d+(\.\d+)?$/.test(String(raw))?Number(raw):raw;
+      purchaseFn(offer,qty);
+    };
+  });
+}
+function rewardsCouponCardHtml(o,ix,kind="cvs"){
+  const denom=Number(o.offer);
+  const face=Number.isFinite(denom)&&denom>0?`$${denom}`:null;
+  const label=o.label||(face?`ExtraCare ${face} off`:"CVS coupon");
   const avail=o.available!=null?Number(o.available):null;
   const maxQ=Math.max(1,Math.min(20,Number(o.max_qty)||20));
   const soldOut=isCvsSoldOut(o);
   const price=o.price!=null?o.price:o.price_usd;
-  const meta=[money(price),avail!=null?`${avail} in stock`:""].filter(Boolean).join(" · ");
-  return `<div class="cvs-offer${soldOut?" is-soldout":""}" data-i="${ix}">
-    <h4>${esc(label)}</h4>
-    <p class="cvs-meta">${meta}</p>
-    <div class="cvs-buy">
+  const stockLbl=soldOut?"Sold out":avail!=null?`${avail} left`:"In stock";
+  return `<article class="rewards-coupon-card rewards-coupon-card--${esc(kind)}${soldOut?" is-soldout":""}" data-i="${ix}">
+    <div class="rewards-coupon-top">
+      ${face?`<span class="rewards-coupon-face">${esc(face)}<span class="rewards-coupon-off">off</span></span>`:""}
+      <span class="rewards-stock-pill">${esc(stockLbl)}</span>
+    </div>
+    <p class="rewards-coupon-price">${money(price)}</p>
+    <p class="rewards-coupon-title">${esc(label)}</p>
+    <div class="rewards-coupon-actions">
       <input type="number" min="1" max="${maxQ}" value="1" id="cvsqty${ix}" ${soldOut?"disabled":""} aria-label="Quantity">
-      <button type="button" class="btn ghost" data-cvs-buy="${esc(String(o.offer))}" ${soldOut?"disabled":""}>
+      <button type="button" class="btn rewards-buy-btn rewards-buy-btn--sm" data-cvs-buy="${esc(String(o.offer))}" ${soldOut?"disabled":""}>
         ${soldOut?"Sold out":"Buy"}
       </button>
     </div>
-  </div>`;
+  </article>`;
+}
+function rewardsDeliveryHead(kind,title){
+  return `<header class="rewards-delivery-head rewards-delivery-head--${esc(kind)}"><h3>${esc(title)}</h3></header>`;
 }
 function renderCvsOffers(data,opts={}){
   const box=$("#cvsbox");
@@ -1666,24 +1690,21 @@ function renderCvsOffers(data,opts={}){
   const soldout=all.filter(o=>isCvsSoldOut(o)).sort((a,b)=>(Number(a.offer)||0)-(Number(b.offer)||0));
   const balNote=rewardsBalanceBar("cvssignin");
   let ix=0;
-  const cards=instock.map(o=>cvsOfferCardHtml(o,ix++)).join("");
+  const inStockBlock=instock.length===1
+    ?`<div class="rewards-featured-wrap">${rewardsFeaturedCardHtml(instock[0],ix++,"cvs")}</div>`
+    :`<p class="rewards-section-label">${instock.length} coupon${instock.length===1?"":"s"} in stock</p>
+    <div class="rewards-coupon-grid">${instock.map(o=>rewardsCouponCardHtml(o,ix++,"cvs")).join("")}</div>`;
   const soldBlock=soldout.length
-    ?`<p class="cvs-sold-heading">Sold out</p><div class="cvs-offers cvs-offers-sold">${soldout.map(o=>cvsOfferCardHtml(o,ix++)).join("")}</div>`
+    ?`<p class="rewards-section-label rewards-section-label--muted">Sold out</p>
+    <div class="rewards-coupon-grid rewards-coupon-grid--sold">${soldout.map(o=>rewardsCouponCardHtml(o,ix++,"cvs")).join("")}</div>`
     :"";
   box.innerHTML=`
     ${balNote}
-    <div class="cvs-offers">${cards}</div>
+    ${inStockBlock}
     ${soldBlock}
     ${savedResult||`<div id="cvsresult" class="cvs-result hidden"></div>`}`;
   $("#cvssignin")?.addEventListener("click",()=>{closeSheet();openAuth("login");});
-  box.querySelectorAll("[data-cvs-buy]").forEach(btn=>{
-    btn.onclick=()=>{
-      const row=btn.closest(".cvs-offer");
-      const ix=row?.dataset.i;
-      const qty=Math.max(1,Math.min(20,Number($("#cvsqty"+ix)?.value)||1));
-      purchaseCvsOffer(Number(btn.dataset.cvsBuy),qty);
-    };
-  });
+  bindRewardsBuyHandlers(box,purchaseCvsOffer);
 }
 function openCvsCoupons(){
   sheet(rewardsSheetShell("cvs",`<div id="cvsbox"><p class="rewards-loading">Loading coupons…</p></div>`),
@@ -1717,8 +1738,8 @@ function renderCvsCodesOnlySheet(d,opts={}){
     const pendingMsg=opts.error
       ?`<p class="payhint warn cvs-pending-msg">${esc(opts.error)}</p>`
       :`<p class="payhint good cvs-pending-msg">Paid · coupons are loading…</p>`;
-    body=`<h3>${chevron?"Your Rewards account":"Your CVS coupons"}</h3>
-      <div class="cvs-codes-sheet">
+    body=`${rewardsDeliveryHead(chevron?"chevron":"cvs",chevron?"Your Rewards account":"Your CVS coupons")}
+      <div class="cvs-codes-sheet rewards-delivery-body">
         ${pendingMsg}
         <p class="payhint" style="font-size:12px;margin:0 0 10px">Order <code>${esc(d.order_id||"")}</code></p>
         <button type="button" class="btn ghost" id="cvsreload">Check again</button>
@@ -1727,8 +1748,8 @@ function renderCvsCodesOnlySheet(d,opts={}){
         </div>
       </div>`;
   }else{
-    body=`<h3>${chevron?"Your Rewards account":"Your CVS coupons"}</h3>
-      <div class="cvs-codes-sheet">
+    body=`${rewardsDeliveryHead(chevron?"chevron":"cvs",chevron?"Your Rewards account":"Your CVS coupons")}
+      <div class="cvs-codes-sheet rewards-delivery-body">
         <p class="payhint good" style="margin:0 0 8px">Charged ${money(d.total)} · ${chevron?"sign in to Chevron or Texaco Rewards with the details below":"use before expiry at CVS"}</p>
         <p class="payhint" style="margin:0 0 12px;font-size:12px">Saved under <strong>Track order</strong> · <code>${esc(d.order_id||"")}</code></p>
         ${cvsCouponsBlock(coupons)}
@@ -1790,26 +1811,20 @@ function renderChevronOffers(data,opts={}){
   let ix=0;
   const featured=instock.length===1
     ?rewardsFeaturedCardHtml(instock[0],ix++,"chevron")
-    :instock.map(o=>cvsOfferCardHtml(o,ix++)).join("");
+    :`<p class="rewards-section-label">${instock.length} in stock</p>
+    <div class="rewards-coupon-grid">${instock.map(o=>rewardsCouponCardHtml(o,ix++,"chevron")).join("")}</div>`;
   const soldBlock=soldout.length
-    ?`<p class="cvs-sold-heading">Sold out</p>${soldout.length===1
-      ?rewardsFeaturedCardHtml(soldout[0],ix++,"chevron")
-      :`<div class="cvs-offers cvs-offers-sold">${soldout.map(o=>cvsOfferCardHtml(o,ix++)).join("")}</div>`}`
+    ?`<p class="rewards-section-label rewards-section-label--muted">Sold out</p>${soldout.length===1
+      ?`<div class="rewards-featured-wrap">${rewardsFeaturedCardHtml(soldout[0],ix++,"chevron")}</div>`
+      :`<div class="rewards-coupon-grid rewards-coupon-grid--sold">${soldout.map(o=>rewardsCouponCardHtml(o,ix++,"chevron")).join("")}</div>`}`
     :"";
   box.innerHTML=`
     ${balNote}
-    <div class="rewards-featured-wrap">${featured}</div>
+    ${instock.length===1?`<div class="rewards-featured-wrap">${featured}</div>`:featured}
     ${soldBlock}
     ${savedResult||`<div id="chevronresult" class="cvs-result hidden"></div>`}`;
   $("#chevronsignin")?.addEventListener("click",()=>{closeSheet();openAuth("login");});
-  box.querySelectorAll("[data-cvs-buy]").forEach(btn=>{
-    btn.onclick=()=>{
-      const row=btn.closest(".cvs-offer");
-      const ix=row?.dataset.i;
-      const qty=Math.max(1,Math.min(20,Number($("#cvsqty"+ix)?.value)||1));
-      purchaseChevronOffer(btn.dataset.cvsBuy||"chevron",qty);
-    };
-  });
+  bindRewardsBuyHandlers(box,(offer,qty)=>purchaseChevronOffer(offer||"chevron",qty));
 }
 function purchaseChevronOffer(offerValue,qty){
   if(!S.user){toast("Sign in to buy rewards accounts",1);closeSheet();openAuth("login");return;}
@@ -1836,7 +1851,7 @@ function purchaseChevronOffer(offerValue,qty){
 function purchaseCvsOffer(offerValue,qty){
   if(!S.user){toast("Sign in to buy coupons",1);closeSheet();openAuth("login");return;}
   const box=$("#cvsbox");
-  if(box){box.innerHTML=`<p class="payhint" style="margin:20px 0">Processing ${qty} coupon(s)… allow up to 90 seconds.</p>`;}
+  if(box){box.innerHTML=`<p class="rewards-loading">Processing ${qty} coupon(s)… up to 90 seconds.</p>`;}
   fetch("/api/cvs/purchase",{
     method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({offer:offerValue,qty}),
