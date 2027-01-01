@@ -8,7 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=admin-premium6">
+<link rel="stylesheet" href="foodrun.css?v=admin-orders7">
 </head>
 <body class="admin-body">
 
@@ -452,7 +452,7 @@ async function loadStats(){
   renderWoolixStrip(w);
   const {orders}=await api("/api/admin/orders?limit=8");
   if(!orders.length)$("#recent").innerHTML="<p style='color:var(--dim)'>No orders yet.</p>";
-  else{$("#recent").innerHTML=`<div class="admin-table-wrap">${orderTable(orders)}</div>`;bindCryptoConfirmButtons();bindOrderDetailButtons();}
+  else{$("#recent").innerHTML=`<div class="admin-table-wrap admin-orders-wrap">${orderTable(orders)}</div>`;bindCryptoConfirmButtons();bindOrderDetailButtons();}
 }
 
 function isCvsOrder(o){
@@ -549,12 +549,11 @@ function adminOrderStatusBadge(o){
   return "";
 }
 function orderTable(rows){
-  return `<table class="admin-table"><thead><tr>
+  return `<table class="admin-table admin-table-orders"><thead><tr>
     <th>When</th><th>Status</th><th>Credits</th><th>Your cost</th><th>API sub</th><th>Customer paid</th><th>Restaurant</th><th>Pay</th><th>Customer</th><th></th>
   </tr></thead><tbody>${rows.map(o=>{
     const stLabel=adminOrderStatusLabel(o);
     const badge=adminOrderStatusBadge(o);
-    const payExtra=o.crypto_payment_status?`<br><span style="font-size:11px;color:var(--dim)">NP ${esc(o.crypto_payment_status)}</span>`:"";
     const cost=woolixOrderCost(o);
     const cid=o.crypto_checkout_id||"";
     const showConfirm=cryptoNeedsAdminAction(o);
@@ -564,17 +563,42 @@ function orderTable(rows){
     const details=o.job_id?`<button type="button" class="btn order-details" data-view-job="${esc(o.job_id)}" style="font-size:12px;padding:6px 10px;white-space:nowrap">Order &amp; receipt</button>`:"";
     const actions=(act||details||force)?`<div class="admin-order-actions">${details}${act}${force}</div>`:"";
     return `<tr>
-    <td>${fmtDt(o.logged_at)}</td>
-    <td><span class="badge ${badge}">${esc(stLabel)}</span></td>
-    <td><strong>${esc(creditsDisplay(o))}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
-    <td>${cost!=null?"<strong>"+moneyNum(cost)+"</strong>"+(isCvsOrder(o)?`<br><span style=\"font-size:11px;color:var(--dim)\">CVS wholesale</span>`:`<br><span style=\"font-size:11px;color:var(--dim)\">`+esc(creditsDisplay(o))+" cr × $0.25</span>"):"—"}</td>
-    <td>${esc(o.api_subtotal||o.subtotal||"—")}</td>
-    <td>${esc(adminCustomerPaid(o))}</td>
-    <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
-    <td>${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<br><span style="font-size:11px;color:var(--dim)">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · ${esc(o.nowpayments_payment_id)}`:""}</span>${payExtra}`:""}${!o.payment_method&&o.crypto_checkout_id?payExtra:""}</td>
-    <td>${esc(o.user_email||o.customer_name||"—")}</td>
-    <td class="admin-order-act">${actions}</td>
+    <td class="col-when">${fmtDt(o.logged_at)}</td>
+    <td class="col-status"><span class="badge ${badge}">${esc(stLabel)}</span></td>
+    <td class="col-num"><strong>${esc(creditsDisplay(o))}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<span class="sub">Bal ${esc(o.credits_remaining)}</span>`:""}</td>
+    <td class="col-num">${cost!=null?"<strong>"+moneyNum(cost)+"</strong>"+(isCvsOrder(o)?`<span class=\"sub\">CVS wholesale</span>`:`<span class=\"sub\">`+esc(creditsDisplay(o))+" cr × $0.25</span>"):"—"}</td>
+    <td class="col-num">${esc(o.api_subtotal||o.subtotal||"—")}</td>
+    <td class="col-num">${esc(adminCustomerPaid(o))}</td>
+    <td class="col-restaurant"><strong>${esc(o.brand_name||o.brand)}</strong>${o.store_name?`<span class="sub">${esc(o.store_name)}</span>`:""}</td>
+    <td class="col-pay">${esc(o.payment_method||"—")}${o.payment_method==="crypto"&&(o.crypto_checkout_id||o.nowpayments_payment_id)?`<span class="sub">Ref ${esc((o.crypto_checkout_id||"").slice(0,8))}${o.nowpayments_payment_id?` · ${esc(o.nowpayments_payment_id)}`:""}</span>`:""}${o.crypto_payment_status?`<span class="sub">NP ${esc(o.crypto_payment_status)}</span>`:""}</td>
+    <td class="col-customer">${esc(o.user_email||o.customer_name||"—")}</td>
+    <td class="col-actions admin-order-act">${actions}</td>
   </tr>`;}).join("")}</tbody></table>`;
+}
+async function loadAdminReceiptImage(modalEl,jobId,receiptPageUrl){
+  const wrap=modalEl?.querySelector("#admreceiptwrap");
+  const img=modalEl?.querySelector("#admreceipt");
+  if(!wrap)return;
+  try{
+    const r=await fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{headers:hdr()});
+    const ct=String(r.headers.get("content-type")||"");
+    if(r.ok&&ct.includes("image")){
+      const b=await r.blob();
+      if(img){img.src=URL.createObjectURL(b);img.classList.remove("hidden");}
+      return;
+    }
+    let msg="Confirmation PNG not available from Woolix.";
+  let pageUrl=receiptPageUrl||"";
+    if(ct.includes("json")){
+      const d=await r.json().catch(()=>({}));
+      if(d.error)msg=String(d.error);
+      if(d.receipt_url)pageUrl=String(d.receipt_url);
+    }
+    const link=pageUrl?`<p style="margin:10px 0 0"><a class="btn ghost" href="${esc(pageUrl)}" target="_blank" rel="noopener" style="font-size:12px;padding:8px 12px">Open confirmation page</a></p>`:"";
+    wrap.innerHTML=`<p class="payhint warn" style="margin:0;font-size:13px">${esc(msg)}</p>${link}`;
+  }catch(e){
+    wrap.innerHTML=`<p class="payhint warn" style="margin:0">${esc(e.message||"Could not load image")}</p>`;
+  }
 }
 function adminDetailRows(d){
   const live=d.woolix||{};
@@ -707,17 +731,17 @@ async function adminOrderDetails(jobId){
     document.body.appendChild(el);
     el.querySelector("#admclose")?.addEventListener("click",()=>el.remove());
     el.querySelector("#admrecref")?.addEventListener("click",()=>{el.remove();adminOrderDetails(jobId);});
+    const receiptPage=(d.order?.receipt_url)||(d.woolix?.receipt?.receipt_url)||"";
     if(showReceipt){
-      fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{headers:hdr()})
-        .then(r=>{if(!r.ok)throw new Error();return r.blob();})
-        .then(b=>{const im=el.querySelector("#admreceipt");if(im)im.src=URL.createObjectURL(b);})
-        .catch(()=>{const w=el.querySelector("#admreceiptwrap");if(w)w.innerHTML=`<p style="color:var(--dim)">Could not load image.</p>`;});
-      el.querySelector("#admrecdl")?.addEventListener("click",()=>{
-        fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{headers:hdr()})
-          .then(r=>r.blob()).then(b=>{
-            const a=document.createElement("a");
-            a.href=URL.createObjectURL(b);a.download="receipt-"+jobId.slice(0,8)+".png";a.click();
-          });
+      void loadAdminReceiptImage(el,jobId,receiptPage);
+      el.querySelector("#admrecdl")?.addEventListener("click",async()=>{
+        try{
+          const r=await fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{headers:hdr()});
+          if(!r.ok||!String(r.headers.get("content-type")||"").includes("image")){toast("PNG not ready — try confirmation page",1);return;}
+          const b=await r.blob();
+          const a=document.createElement("a");
+          a.href=URL.createObjectURL(b);a.download="receipt-"+jobId.slice(0,8)+".png";a.click();
+        }catch{toast("Could not download",1);}
       });
     }
     await loadOrders();
@@ -879,7 +903,7 @@ async function loadOrders(){
   const f=$("#filt").value;
   const q=f?`?status=${encodeURIComponent(f)}&limit=200`:"?limit=200";
   const {orders}=await api("/api/admin/orders"+q);
-  $("#ordtable-wrap").innerHTML=orders.length?`<div class="admin-table-wrap">${orderTable(orders)}</div>`:"<p style='color:var(--dim)'>No matching orders.</p>";
+  $("#ordtable-wrap").innerHTML=orders.length?`<div class="admin-table-wrap admin-orders-wrap">${orderTable(orders)}</div>`:"<p style='color:var(--dim)'>No matching orders.</p>";
   bindCryptoConfirmButtons();
   bindOrderDetailButtons();
 }

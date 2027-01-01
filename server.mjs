@@ -697,8 +697,33 @@ function syncLoggedOrderFromWoolix(jobId, woolixBody) {
       norm === "failed"
         ? String(woolixBody.error || woolixBody.message || logged.error || "failed")
         : logged.error || "",
+    receipt_url: r.receipt_url || woolixBody.receipt_url || logged.receipt_url || "",
     logged_at: new Date().toISOString(),
   });
+}
+
+async function streamWoolixReceiptPng(jobId, brandSlug, res) {
+  const urls = [];
+  const slug = String(brandSlug || "").trim().toLowerCase();
+  if (slug) urls.push(`${API_BASE}/${encodeURIComponent(slug)}/api/v1/orders/${encodeURIComponent(jobId)}/receipt.png`);
+  urls.push(`${API_BASE}/food/api/v1/orders/${encodeURIComponent(jobId)}/receipt.png`);
+  for (const url of urls) {
+    try {
+      const img = await fetch(url, {
+        headers: { Authorization: `Bearer ${API_KEY}`, Accept: "image/*" },
+      });
+      const ct = String(img.headers.get("content-type") || "");
+      if (!img.ok || !ct.includes("image")) continue;
+      const buf = Buffer.from(await img.arrayBuffer());
+      res.setHeader("Content-Type", ct || "image/png");
+      res.setHeader("Cache-Control", "private, max-age=120");
+      res.send(buf);
+      return true;
+    } catch {
+      /* try next URL */
+    }
+  }
+  return false;
 }
 
 const app = express();
@@ -1178,15 +1203,27 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
   const access = canAccessOrderJob(req, res, jobId);
   if (!access.ok) return;
 
+  const logged = access.order || findLoggedOrder(jobId);
+  const loggedConfirmed = String(logged?.status || "").toLowerCase() === "confirmed";
+  const brandSlug = logged?.brand || "";
+
   const woolix = await fetchWoolixOrder(jobId);
   if (!woolix.ok) {
+    if (access.admin && loggedConfirmed) {
+      const streamed = await streamWoolixReceiptPng(jobId, brandSlug, res);
+      if (streamed) return;
+      res.status(502).json({
+        error: woolix.error || "Could not load confirmation image",
+        receipt_url: logged?.receipt_url || "",
+      });
+      return;
+    }
     const body = foodOrderErrorForCustomer(woolix.error || "Could not verify order");
     res.status(502).json({ error: body.error });
     return;
   }
-  const logged = access.order || findLoggedOrder(jobId);
+
   const woolixSt = normalizeWoolixStatus(woolix.data);
-  const loggedConfirmed = String(logged?.status || "").toLowerCase() === "confirmed";
   const allowReceipt =
     woolixSt === "confirmed" || (access.admin && loggedConfirmed);
   if (!allowReceipt) {
@@ -1201,21 +1238,19 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
     return;
   }
 
-  try {
-    const img = await fetch(`${API_BASE}/food/api/v1/orders/${encodeURIComponent(jobId)}/receipt.png`, {
-      headers: { Authorization: `Bearer ${API_KEY}` },
-    });
-    if (!img.ok) {
-      res.status(502).json({ error: "Confirmation image not available yet" });
-      return;
-    }
-    const buf = Buffer.from(await img.arrayBuffer());
-    res.setHeader("Content-Type", img.headers.get("content-type") || "image/png");
-    res.setHeader("Cache-Control", "private, max-age=120");
-    res.send(buf);
-  } catch (e) {
-    res.status(502).json({ error: e.message || "Receipt download failed" });
-  }
+  const streamed = await streamWoolixReceiptPng(
+    jobId,
+    brandSlug || woolix.data?.brand || "",
+    res,
+  );
+  if (streamed) return;
+
+  const receiptUrl =
+    woolix.data?.receipt?.receipt_url || woolix.data?.receipt_url || logged?.receipt_url || "";
+  res.status(502).json({
+    error: "Confirmation image not available from Woolix yet.",
+    receipt_url: receiptUrl,
+  });
 });
 
 app.get("/api/cvs/offers", async (_req, res) => {
