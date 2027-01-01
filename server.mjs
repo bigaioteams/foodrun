@@ -28,8 +28,10 @@ import { normalizeWoolixOrderPayload } from "./lib/cart-modifiers.mjs";
 import { enrichOrderWoolixFields, woolixCreditsFromBody } from "./lib/order-woolix-meta.mjs";
 import {
   customerPriceForOffer,
+  cvsCreditsPerCoupon,
   extractCvsCoupons,
   woolixCvsOrderId,
+  woolixCreditsFromObject,
   woolixOfferCostUsd,
   isCvsOfferSoldOut,
   mergeCvsConfig,
@@ -88,7 +90,7 @@ import {
   setUsersChangedHook,
   clearUsersCache,
 } from "./lib/users.mjs";
-import { summarizeWoolixFromOrders } from "./lib/woolix-summary.mjs";
+import { summarizeWoolixFromOrders, woolixCreditUsdRate } from "./lib/woolix-summary.mjs";
 import { summarizeBusinessFromOrders } from "./lib/business-summary.mjs";
 import {
   foodOrderStatusForCustomer,
@@ -334,11 +336,20 @@ function woolixSummary() {
   return summarizeWoolixFromOrders(readOrders(), readWoolixSnapshot(DATA_DIR));
 }
 
+function cvsSupplyCostForPurchase(order, row, qty) {
+  const per = cvsCreditsPerCoupon(row) || cvsCreditsPerCoupon(order);
+  let credits = woolixCreditsFromObject(order);
+  if (credits == null || credits <= 0) credits = per * qty;
+  else if (qty > 1 && credits < per * qty) credits = per * qty;
+  const rate = woolixCreditUsdRate();
+  return { creditsUsed: credits, woolixCost: roundPrice(credits * rate) };
+}
+
 function getCvsPurchaseCtx() {
   return cvsPurchaseCtx({
     placeCvsWoolixOrder,
     fetchCvsOffersUpstream,
-    woolixOfferCostUsd,
+    cvsSupplyCost: cvsSupplyCostForPurchase,
     woolixCvsOrderId,
     extractCvsCoupons,
     waitForCvsCouponsFromWoolix,
@@ -1830,9 +1841,10 @@ app.get("/api/admin/cvs/offers", async (req, res) => {
   for (const o of woolix.data.offers || []) {
     const denom = Number(o.offer);
     if (!Number.isFinite(denom) || denom <= 0) continue;
-    const cost = woolixOfferCostUsd(o);
+    const cost = woolixOfferCostUsd(o, woolixCreditUsdRate());
     byOffer[String(denom)] = {
       cost,
+      creditsPerCoupon: cvsCreditsPerCoupon(o),
       customerPrice: customerPriceForOffer(o, cvsCfg),
       available: o.available != null ? Number(o.available) : null,
     };
@@ -1902,7 +1914,7 @@ app.get("/api/admin/shop", async (req, res) => {
     return;
   }
   const offers = (upstream.data.offers || []).map((o) => {
-    const cost = woolixOfferCostUsd(o);
+    const cost = woolixOfferCostUsd(o, woolixCreditUsdRate());
     const avail = o.available != null ? Number(o.available) : null;
     const row = {
       offer: o.offer,
@@ -1919,7 +1931,7 @@ app.get("/api/admin/shop", async (req, res) => {
     ok: true,
     woolix: {
       credits_remaining: creditsLive ?? woolixSnap.credits_remaining,
-      credit_usd_rate: woolixSnap.credit_usd_rate ?? 0.25,
+      credit_usd_rate: woolixSnap.credit_usd_rate ?? woolixCreditUsdRate(),
       total_credits_used: woolixSnap.total_credits_used,
     },
     cvs: { offers: sortCvsOffersForDisplay(offers) },

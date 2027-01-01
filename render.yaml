@@ -19,6 +19,10 @@ services:
         value: "1"
       - key: FOODRUN_DATA_DIR
         value: /var/data
+      - key: WOOLIX_CREDIT_USD
+        value: "0.22"
+      - key: WOOLIX_CVS_CREDITS_PER_COUPON
+        value: "2"
       - key: FOODRUN_API_KEY
         sync: false
       - key: FOODRUN_ADMIN_PASS

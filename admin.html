@@ -58,11 +58,11 @@
   <section id="tab-orders" class="hidden">
     <div class="admin-panel">
       <h3>Orders</h3>
-      <p class="lede">Filter by status; Woolix credit cost uses $0.25/credit.
+      <p class="lede">Filter by status; Woolix credit cost uses <span id="ord-credit-rate-hint">$0.22</span>/credit (set <code>WOOLIX_CREDIT_USD</code> on the server).
         <strong>Placed</strong> = paid and sent to the restaurant (waiting on their confirmation, not payment queue).
         <strong>Confirmed</strong> = restaurant accepted.
         Use <strong>Confirm &amp; place</strong> / <strong>Confirm payment</strong> when NOWPayments is slow (<code>partially_paid</code>, etc.).
-        <strong>Credits</strong> / <strong>Your cost</strong> show Woolix usage ($0.25/credit); <strong>~</strong> means estimated until Woolix reports exact credits.</p>
+        <strong>Credits</strong> / <strong>Your cost</strong> = credits × your $/credit; CVS is <strong>2 credits</strong> per coupon unless Woolix reports otherwise; <strong>~</strong> is estimated for food orders.</p>
       <div class="admin-toolbar">
         <select id="filt" aria-label="Order status">
           <option value="">All statuses</option><option value="confirmed">Confirmed</option><option value="placed">Placed</option>
@@ -354,7 +354,7 @@ async function loadShopAdmin(){
     const w=data.woolix||{};
     if(cred){
       const rem=w.credits_remaining!=null?w.credits_remaining:"—";
-      cred.textContent=`Woolix credits: ${rem} · $${w.credit_usd_rate??0.25}/credit (food + CVS on your key)`;
+      cred.textContent=`Woolix credits: ${rem} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + CVS on your key)`;
     }
   const offers=(data.cvs?.offers)||[];
     if(!offers.length){
@@ -405,7 +405,7 @@ async function loadShopAdmin(){
           const cred=$("#shopcredits");
           api("/api/admin/shop").then(d=>{
             const w=d.woolix||{};
-            if(cred&&w.credits_remaining!=null)cred.textContent=`Woolix credits: ${w.credits_remaining} · $${w.credit_usd_rate??0.25}/credit (food + CVS on your key)`;
+            if(cred&&w.credits_remaining!=null)cred.textContent=`Woolix credits: ${w.credits_remaining} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + CVS on your key)`;
           }).catch(()=>{});
         }catch(e){
           if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede warn" style="margin:0">${esc(e.message)}</p>`;}
@@ -441,6 +441,10 @@ async function loadStats(){
   const s=await api("/api/admin/stats");
   const uc=$("#usercountline");if(uc)uc.textContent="Customer accounts: "+(s.user_count??0);
   const w=s.woolix||{};
+  if(w.credit_usd_rate!=null&&Number.isFinite(Number(w.credit_usd_rate))){
+    adminCreditUsd=Number(w.credit_usd_rate);
+    syncAdminCreditRateHint();
+  }
   const b=s.business||{};
   $("#stats").innerHTML=`
     <div class="admin-stat money"><span>Total received</span><b>${moneyNum(b.total_received_usd)}</b></div>
@@ -483,21 +487,21 @@ function estimateFoodCreditsUsed(o){
   return Math.max(2,Math.round(api*0.8));
 }
 function woolixOrderCost(o){
+  const rate=Number(adminCreditUsd)||0.22;
   if(isCvsOrder(o)){
-    const w=Number(o.woolix_cost_usd);
-    if(Number.isFinite(w)&&w>0)return Math.round(w*100)/100;
-    const api=String(o.api_subtotal||"").replace(/[^0-9.]/g,"");
-    const p=Number(api);
-    if(Number.isFinite(p)&&p>0)return Math.round(p*100)/100;
+    const used=Number(o.credits_used);
+    if(Number.isFinite(used)&&used>0)return Math.round(used*rate*100)/100;
+    const cr=2*cvsOrderQty(o);
+    return Math.round(cr*rate*100)/100;
   }
   const used=estimateFoodCreditsUsed(o);
   if(used==null||used<=0)return null;
-  const rate=0.25;
   return Math.round(used*rate*100)/100;
 }
 function creditsDisplay(o){
   const direct=Number(o?.credits_used);
   if(Number.isFinite(direct)&&direct>0)return String(direct);
+  if(isCvsOrder(o))return String(2*cvsOrderQty(o));
   const est=estimateFoodCreditsUsed(o);
   if(est!=null&&est>0)return `~${est}`;
   return "—";
@@ -570,7 +574,7 @@ function orderTable(rows){
     <td class="admin-td-when">${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(stLabel)}</span></td>
     <td><strong>${esc(cr)}</strong>${crEst?`<span class="admin-td-meta">Est. from API sub</span>`:""}${o.credits_remaining!=null&&o.credits_remaining!==""?`<span class="admin-td-meta">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
-    <td>${cost!=null?`<strong>${moneyNum(cost)}</strong>${isCvsOrder(o)?`<span class="admin-td-meta">CVS wholesale</span>`:`<span class="admin-td-meta">${esc(cr)} cr × $0.25</span>`}`:"<strong>—</strong>"}</td>
+    <td>${cost!=null?`<strong>${moneyNum(cost)}</strong>${isCvsOrder(o)?`<span class="admin-td-meta">${esc(cr)} cr × $${Number(adminCreditUsd).toFixed(2)}</span>`:`<span class="admin-td-meta">${esc(cr)} cr × $${Number(adminCreditUsd).toFixed(2)}</span>`}`:"<strong>—</strong>"}</td>
     <td><strong>${esc(o.api_subtotal||o.subtotal||"—")}</strong></td>
     <td><strong>${esc(adminCustomerPaid(o))}</strong></td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<span class="admin-td-meta">${esc(o.store_name)}</span>`:""}</td>
@@ -793,7 +797,7 @@ function renderWoolixStrip(w){
       <div class="hint">${esc(w.credits_remaining_note||"Hit Refresh after your first order, or when credits change.")}</div></div>
     <div class="metric"><span>Credits used</span><b>${w.total_credits_used??0}</b><div class="hint">Confirmed orders</div></div>
     <div class="metric accent"><span>Your Woolix bill</span><b>${moneyNum(w.total_woolix_usd)}</b>
-      <div class="hint">$${w.credit_usd_rate||0.25} per credit</div></div>
+      <div class="hint">$${w.credit_usd_rate||adminCreditUsd} per credit</div></div>
     <div class="metric"><span>Today</span><b>${w.credits_used_today??0} cr</b><div class="hint">${moneyNum(w.today_woolix_usd)}</div></div>`;
 }
 async function refreshWoolixCredits(){
@@ -902,6 +906,16 @@ $("#woolixref").onclick=refreshWoolixCredits;
 $("#userq").addEventListener("keydown",e=>{if(e.key==="Enter")loadUsers()});
 function moneyNum(n){const x=Number(n);return Number.isFinite(x)?"$"+x.toFixed(2):String(n??"")}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let adminCreditUsd=0.22;
+function syncAdminCreditRateHint(){
+  const el=$("#ord-credit-rate-hint");
+  if(el)el.textContent="$"+Number(adminCreditUsd).toFixed(2);
+}
+function cvsOrderQty(o){
+  const m=String(o?.items_summary||"").match(/×\s*(\d+)/i);
+  if(m)return Math.max(1,Math.floor(Number(m[1])||1));
+  return 1;
+}
 
 async function loadOrders(){
   const f=$("#filt").value;
