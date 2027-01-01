@@ -471,6 +471,15 @@ function adminCustomerPaid(o){
   }
   return "—";
 }
+function estimateFoodCreditsUsed(o){
+  const direct=Number(o?.credits_used);
+  if(Number.isFinite(direct)&&direct>0)return direct;
+  const api=parseMoneyUsdAdmin(o?.api_subtotal||o?.subtotal);
+  if(!Number.isFinite(api)||api<=0)return null;
+  const brand=String(o?.brand||"").toLowerCase();
+  if(brand==="fg"||brand==="fiveguys"||brand==="7now"||brand==="sevennow")return 4;
+  return Math.max(2,Math.round(api*0.8));
+}
 function woolixOrderCost(o){
   if(isCvsOrder(o)){
     const w=Number(o.woolix_cost_usd);
@@ -479,10 +488,17 @@ function woolixOrderCost(o){
     const p=Number(api);
     if(Number.isFinite(p)&&p>0)return Math.round(p*100)/100;
   }
-  const used=Number(o.credits_used);
-  if(!Number.isFinite(used)||used<=0)return null;
+  const used=estimateFoodCreditsUsed(o);
+  if(used==null||used<=0)return null;
   const rate=0.25;
   return Math.round(used*rate*100)/100;
+}
+function creditsDisplay(o){
+  const direct=Number(o?.credits_used);
+  if(Number.isFinite(direct)&&direct>0)return String(direct);
+  const est=estimateFoodCreditsUsed(o);
+  if(est!=null&&est>0)return `~${est}`;
+  return "—";
 }
 function userLabel(u){
   const nm=(u.name||"").trim();
@@ -550,8 +566,8 @@ function orderTable(rows){
     return `<tr>
     <td>${fmtDt(o.logged_at)}</td>
     <td><span class="badge ${badge}">${esc(stLabel)}</span></td>
-    <td><strong>${esc(o.credits_used??"—")}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
-    <td>${cost!=null?"<strong>"+moneyNum(cost)+"</strong>"+(isCvsOrder(o)?`<br><span style=\"font-size:11px;color:var(--dim)\">CVS wholesale</span>`:(o.credits_used!=null&&o.credits_used!==""?`<br><span style=\"font-size:11px;color:var(--dim)\">`+esc(o.credits_used)+" cr × $0.25</span>":"")):"—"}</td>
+    <td><strong>${esc(creditsDisplay(o))}</strong>${o.credits_remaining!=null&&o.credits_remaining!==""?`<br><span style="font-size:11px;color:var(--dim)">Woolix bal ${esc(o.credits_remaining)}</span>`:""}</td>
+    <td>${cost!=null?"<strong>"+moneyNum(cost)+"</strong>"+(isCvsOrder(o)?`<br><span style=\"font-size:11px;color:var(--dim)\">CVS wholesale</span>`:`<br><span style=\"font-size:11px;color:var(--dim)\">`+esc(creditsDisplay(o))+" cr × $0.25</span>"):"—"}</td>
     <td>${esc(o.api_subtotal||o.subtotal||"—")}</td>
     <td>${esc(adminCustomerPaid(o))}</td>
     <td>${esc(o.brand_name||o.brand)}${o.store_name?`<br><span style="font-size:11px;color:var(--dim)">${esc(o.store_name)}</span>`:""}</td>
@@ -564,9 +580,13 @@ function adminDetailRows(d){
   const live=d.woolix||{};
   const o=d.order||{};
   const r=live.receipt||{};
+  const cr=creditsDisplay(o);
+  const cost=woolixOrderCost(o);
   return [
-    ["Live status",adminOrderStatusLabel({...o,status:live.status,job_id:d.job_id||o.job_id})],
+    ["Live status",adminOrderStatusLabel({...o,status:d.woolix_live_status||live.status||d.status,job_id:d.job_id||o.job_id})],
     ["Logged status",adminOrderStatusLabel(o)],
+    ["Woolix credits",cr],
+    ["Your cost",cost!=null?moneyNum(cost):"—"],
     ["Restaurant",r.vendor_name||o.brand_name],
     ["Store",r.store_address||o.store_name],
     ["Customer",o.user_email||o.customer_name||r.customer_name],
@@ -667,14 +687,17 @@ async function adminOrderDetails(jobId){
       return;
     }
     const rows=adminDetailRows(d);
+    const stale=d.woolix_live===false?`<p class="lede warn" style="margin:0 0 12px">Could not refresh live Woolix status${d.woolix_error?`: ${esc(d.woolix_error)}`:""}. Showing saved order data.</p>`:"";
+    const note=d.woolix_note&&st==="confirmed"?`<p class="lede" style="margin:0 0 12px;font-size:13px">Woolix note: ${esc(d.woolix_note)} (logged status stays <strong>Confirmed</strong>).</p>`:"";
     const placed=st==="placed"||st==="queued"?`<p class="lede" style="margin:0 0 12px">Order is <strong>placed</strong> with the restaurant. Confirmation image loads when status is <strong>Confirmed</strong>.</p>`:"";
-    const img=st==="confirmed"?`<div id="admreceiptwrap" style="margin-top:12px"><p style="font-size:12px;color:var(--dim);margin:0 0 8px">Confirmation image</p><img id="admreceipt" alt="Receipt" style="max-width:100%;border-radius:10px;border:1px solid var(--line)"></div>`:"";
-    const html=`<h3>Order details</h3>${placed}
+    const showReceipt=st==="confirmed";
+    const img=showReceipt?`<div id="admreceiptwrap" style="margin-top:12px"><p style="font-size:12px;color:var(--dim);margin:0 0 8px">Confirmation image</p><img id="admreceipt" alt="Receipt" style="max-width:100%;border-radius:10px;border:1px solid var(--line)"></div>`:"";
+    const html=`<h3>Order details</h3>${stale}${note}${placed}
       <div class="admin-table-wrap" style="margin:12px 0"><table class="admin-table"><tbody>
       ${rows.map(([k,v])=>`<tr><td style="color:var(--dim);width:38%">${esc(k)}</td><td><strong>${esc(v)}</strong></td></tr>`).join("")}
       </tbody></table></div>${img}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-        ${st==="confirmed"?`<button type="button" class="btn" id="admrecdl">Download confirmation PNG</button>`:""}
+        ${showReceipt?`<button type="button" class="btn" id="admrecdl">Download confirmation PNG</button>`:""}
         <button type="button" class="btn ghost" id="admrecref">Refresh from Woolix</button>
       </div>`;
     const el=document.createElement("div");
@@ -684,7 +707,7 @@ async function adminOrderDetails(jobId){
     document.body.appendChild(el);
     el.querySelector("#admclose")?.addEventListener("click",()=>el.remove());
     el.querySelector("#admrecref")?.addEventListener("click",()=>{el.remove();adminOrderDetails(jobId);});
-    if(st==="confirmed"){
+    if(showReceipt){
       fetch("/api/orders/"+encodeURIComponent(jobId)+"/receipt.png",{headers:hdr()})
         .then(r=>{if(!r.ok)throw new Error();return r.blob();})
         .then(b=>{const im=el.querySelector("#admreceipt");if(im)im.src=URL.createObjectURL(b);})

@@ -25,6 +25,7 @@ import {
 } from "./lib/food-brand-guard.mjs";
 import { isPlacedFoodStatus, normalizeWoolixStatus } from "./lib/woolix-status.mjs";
 import { normalizeWoolixOrderPayload } from "./lib/cart-modifiers.mjs";
+import { enrichOrderWoolixFields, woolixCreditsFromBody } from "./lib/order-woolix-meta.mjs";
 import {
   customerPriceForOffer,
   extractCvsCoupons,
@@ -547,8 +548,11 @@ function cvsOrderStatusPayload(jobId, order, { admin = false } = {}) {
   };
 }
 
-function respondFoodOrderStatus(res, req, { jobId, woolix, order, status }) {
+function respondFoodOrderStatus(res, req, { jobId, woolix, order, status, woolix_live, woolix_live_status, woolix_error }) {
   if (adminOk(req)) {
+    const body = woolix?.data;
+    const errNote =
+      body?.error != null && String(body.error).trim() !== "" ? String(body.error).trim() : woolix_error || "";
     res.json({
       ok: true,
       job_id: jobId,
@@ -556,6 +560,9 @@ function respondFoodOrderStatus(res, req, { jobId, woolix, order, status }) {
       receipt_ready: status === "confirmed",
       woolix: woolix.data,
       order,
+      woolix_live: woolix_live !== false,
+      woolix_live_status: woolix_live_status || status,
+      ...(errNote ? { woolix_note: errNote } : {}),
     });
     return;
   }
@@ -662,7 +669,7 @@ function syncLoggedOrderFromWoolix(jobId, woolixBody) {
   const norm = normalizeWoolixStatus(woolixBody);
   let logStatus = logged.status;
   if (norm === "confirmed") logStatus = "confirmed";
-  else if (norm === "failed") logStatus = "failed";
+  else if (norm === "failed" && logStatus !== "confirmed") logStatus = "failed";
   else if (norm === "placed" && logStatus !== "confirmed" && logStatus !== "failed") logStatus = "placed";
   else if (norm === "queued" && logStatus !== "confirmed" && logStatus !== "failed")
     logStatus = logged.job_id ? "placed" : "queued";
@@ -678,8 +685,14 @@ function syncLoggedOrderFromWoolix(jobId, woolixBody) {
     subtotal: r.subtotal ?? logged.subtotal,
     items_summary: items || logged.items_summary || "",
     tax: r.tax ?? logged.tax,
-    credits_used: woolixBody.credit_used ?? woolixBody.credits_used ?? logged.credits_used,
+    credits_used: woolixCreditsFromBody(woolixBody) ?? logged.credits_used,
     credits_remaining: woolixBody.credit_remaining ?? woolixBody.credits_remaining ?? logged.credits_remaining,
+    api_subtotal:
+      r.subtotal != null && r.subtotal !== ""
+        ? String(r.subtotal)
+        : woolixBody.subtotal != null
+          ? String(woolixBody.subtotal)
+          : logged.api_subtotal,
     error:
       norm === "failed"
         ? String(woolixBody.error || woolixBody.message || logged.error || "failed")
@@ -1121,21 +1134,39 @@ app.get("/api/orders/:jobId/status", async (req, res) => {
 
   const woolix = await fetchWoolixOrder(jobId);
   if (!woolix.ok) {
-    const code = woolix.status === 404 ? 404 : 502;
-    if (access.admin) {
-      res.status(code).json({
-        error: woolix.error || "Could not load order from supplier",
+    if (access.admin && logged) {
+      const st = String(logged.status || "").toLowerCase();
+      res.json({
+        ok: true,
+        job_id: jobId,
+        status: st || "placed",
+        receipt_ready: st === "confirmed",
+        order: logged,
         woolix: woolix.data || null,
+        woolix_live: false,
+        woolix_error: woolix.error || "Could not refresh from Woolix",
       });
-    } else {
-      const body = foodOrderErrorForCustomer(woolix.error || "Could not load order status");
-      res.status(code).json({ error: body.error });
+      return;
     }
+    const code = woolix.status === 404 ? 404 : 502;
+    const body = foodOrderErrorForCustomer(woolix.error || "Could not load order status");
+    res.status(code).json({ error: body.error });
     return;
   }
   const order = syncLoggedOrderFromWoolix(jobId, woolix.data) || logged;
-  const status = normalizeWoolixStatus(woolix.data);
-  respondFoodOrderStatus(res, req, { jobId, woolix, order, status });
+  const liveStatus = normalizeWoolixStatus(woolix.data);
+  const status =
+    String(order?.status || "").toLowerCase() === "confirmed" && liveStatus === "failed"
+      ? "confirmed"
+      : liveStatus;
+  respondFoodOrderStatus(res, req, {
+    jobId,
+    woolix,
+    order: enrichOrderWoolixFields(order, woolix.data),
+    status,
+    woolix_live: true,
+    woolix_live_status: liveStatus,
+  });
 });
 
 app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
@@ -1153,15 +1184,19 @@ app.get("/api/orders/:jobId/receipt.png", async (req, res) => {
     res.status(502).json({ error: body.error });
     return;
   }
+  const logged = access.order || findLoggedOrder(jobId);
   const woolixSt = normalizeWoolixStatus(woolix.data);
-  if (woolixSt === "failed") {
-    const body = foodOrderErrorForCustomer(
-      woolix.data.error || woolix.data.message || "Order failed — no confirmation image.",
-    );
-    res.status(404).json({ error: body.error });
-    return;
-  }
-  if (woolixSt !== "confirmed") {
+  const loggedConfirmed = String(logged?.status || "").toLowerCase() === "confirmed";
+  const allowReceipt =
+    woolixSt === "confirmed" || (access.admin && loggedConfirmed);
+  if (!allowReceipt) {
+    if (woolixSt === "failed") {
+      const body = foodOrderErrorForCustomer(
+        woolix.data.error || woolix.data.message || "Order failed — no confirmation image.",
+      );
+      res.status(404).json({ error: body.error });
+      return;
+    }
     res.status(404).json({ error: "Receipt not ready — still preparing with the restaurant." });
     return;
   }
