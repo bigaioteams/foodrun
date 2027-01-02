@@ -652,11 +652,23 @@ function openAuth(mode){
     });
   });
 }
+function isFreshLanding(){
+  const qs=new URLSearchParams(location.search);
+  if(qs.get("track")||qs.get("np_checkout"))return false;
+  const h=location.hash.replace(/^#/,"");
+  return !/^order-/.test(h)&&!/^step-[2-5]$/.test(h);
+}
+function clearZipContext(){
+  S.zip="";S.avail={};S.zipState="";
+  const zi=$("#zipin");if(zi)zi.value="";
+  try{localStorage.removeItem("fr_zip");}catch{}
+}
 function goHome(){
   closeSheet();
   clearTimeout(S.pollTimer);
   S.pollTimer=null;
   restoringSession=false;
+  clearZipContext();
   setStep(1);
   window.scrollTo({top:0,behavior:"smooth"});
 }
@@ -1226,12 +1238,15 @@ async function restoreSession(){
   const hash=location.hash.replace(/^#/,"");
   const hashStep=hash.startsWith("step-")?Number(hash.split("-")[1]):0;
   const step=hashStep||st?.step||1;
-  if(st?.zip){
+  const resumeZip=!isFreshLanding();
+  if(st?.zip&&resumeZip){
     S.zip=st.zip;
     $("#zipin").value=st.zip;
     $("#brandzip").textContent="ZIP "+st.zip;$("#brandzip2").textContent=st.zip;
+  }else if(isFreshLanding()){
+    clearZipContext();
   }
-  if(step<=1){setStep(1,{skipHistory:true,silent:true});return}
+  if(step<=1||isFreshLanding()){setStep(1,{skipHistory:true,silent:true});if(isFreshLanding())return}
   restoringSession=true;
   if(st?.avail&&Object.keys(st.avail).length)S.avail=filterAvailForZip(st.avail,S.zip||st.zip);
   if(st?.cart?.length)S.cart=st.cart;
@@ -3323,15 +3338,13 @@ function renderFailed(d){
 /* ============ back navigation ============ */
 document.querySelectorAll(".back").forEach(b=>b.onclick=()=>{
   const t=b.dataset.back;
-  if(t==="zip")setStep(1);
+  if(t==="zip"){clearZipContext();setStep(1);}
   if(t==="brands")setStep(2);
   if(t==="stores"){setStep(3);if(S.stores.length)renderStores();else if(S.brand)loadStores(S.brand.slug);}
 });
 
 if(!history.state?.frStep)history.replaceState({frStep:1},"",location.pathname+location.search);
 document.body.dataset.step=document.body.dataset.step||"1";
-const _sz=localStorage.getItem("fr_zip");if(_sz)$("#zipin").value=_sz;
-$("#zipin").addEventListener("change",()=>{const v=$("#zipin").value.trim();if(/^\d{5}$/.test(v))localStorage.setItem("fr_zip",v);});
 (function bindMenuSearch(){
   const inp=$("#menusearch");
   if(!inp||inp.dataset.bound)return;
