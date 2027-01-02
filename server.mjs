@@ -443,12 +443,52 @@ function getChevronPurchaseCtx() {
   });
 }
 
+function creditsRemainingFromWoolixBody(body) {
+  const rem = body?.credit_remaining ?? body?.credits_remaining;
+  return rem == null || rem === "" ? null : rem;
+}
+
 async function pollWoolixCreditsLive() {
   if (!API_KEY) return { ok: false, error: "FOODRUN_API_KEY is not set on the server." };
-  const orders = readOrders().filter((o) => o.job_id);
-  if (!orders.length) return { ok: false, error: "No Woolix jobs logged yet — complete one order first." };
-  const newest = orders.reduce((a, b) =>
-    !a || (b.logged_at && (!a.logged_at || b.logged_at > a.logged_at)) ? b : a
+  const orders = readOrders().filter((o) => o.job_id || o.woolix_cvs_order_id);
+  const newestRewards = orders
+    .filter((o) => {
+      const seg = rewardsSegmentForOrder(o);
+      return seg === "cvs" || seg === "chevron";
+    })
+    .reduce(
+      (a, b) => (!a || (b.logged_at && (!a.logged_at || b.logged_at > a.logged_at)) ? b : a),
+      null,
+    );
+  if (newestRewards) {
+    const rewardsId = String(newestRewards.woolix_cvs_order_id || newestRewards.job_id || "");
+    const segment = rewardsSegmentForOrder(newestRewards);
+    try {
+      const woolix = await fetchRewardsWoolixOrderById(API_BASE, API_KEY, segment, rewardsId);
+      if (woolix.ok) {
+        const rem = creditsRemainingFromWoolixBody(woolix.data);
+        if (rem != null) {
+          writeWoolixSnapshot(DATA_DIR, {
+            credits_remaining: rem,
+            job_id: rewardsId,
+            source: `rewards_poll_${segment}`,
+          });
+          return { ok: true, credits_remaining: rem, job_id: rewardsId, source: segment };
+        }
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  const foodJobs = orders.filter((o) => o.job_id);
+  if (!foodJobs.length) {
+    return {
+      ok: false,
+      error: "No Woolix jobs logged yet — complete one rewards or food order first.",
+    };
+  }
+  const newest = foodJobs.reduce((a, b) =>
+    !a || (b.logged_at && (!a.logged_at || b.logged_at > a.logged_at)) ? b : a,
   );
   const jobId = String(newest.job_id);
   try {
@@ -459,8 +499,8 @@ async function pollWoolixCreditsLive() {
     if (!upstream.ok) {
       return { ok: false, error: body.error || body.message || `Woolix HTTP ${upstream.status}` };
     }
-    const rem = body.credit_remaining ?? body.credits_remaining;
-    if (rem == null || rem === "") {
+    const rem = creditsRemainingFromWoolixBody(body);
+    if (rem == null) {
       return { ok: false, error: "Woolix did not return credit_remaining for that job." };
     }
     writeWoolixSnapshot(DATA_DIR, { credits_remaining: rem, job_id: jobId, source: "live_poll" });
@@ -2633,62 +2673,71 @@ app.get("/api/admin/shop", async (req, res) => {
   } catch {
     /* */
   }
-  const woolixSnap = woolixSummary();
-  const upstream = await fetchCvsOffersUpstream();
-  const chevronUpstream = await fetchChevronOffersUpstream();
-  const cfaUpstream = await fetchCfaCatalogUpstream();
-  if (!upstream.ok) {
-    res.status(upstream.status === 503 ? 503 : 502).json({ error: upstream.error || "Could not load CVS offers" });
-    return;
-  }
-  const creditUsd = woolixCreditUsdRate();
-  const cfaCfg = mergeCfaConfig(readStoreConfig().cfa);
-  const cfaOffers = cfaUpstream.ok
-    ? mapCfaRewardsForStore(cfaUpstream.data, cfaCfg, creditUsd).map((o) => ({
-        ...o,
-        cost: cfaWholesaleUsd(
-          (cfaUpstream.data.details || []).find((r) => cfaRewardKey(r) === o.offer),
-          creditUsd,
-        ),
-      }))
-    : [];
-  const chevronOffers = chevronUpstream.ok
-    ? mapChevronOffersForStore(chevronUpstream.data.offers, mergeChevronConfig(readStoreConfig().chevron)).map(
-        (o) => ({
+  try {
+    const woolixSnap = woolixSummary();
+    const upstream = await fetchCvsOffersUpstream();
+    const chevronUpstream = await fetchChevronOffersUpstream();
+    const cfaUpstream = await fetchCfaCatalogUpstream();
+    const creditUsd =
+      (upstream.ok && Number(upstream.data?.credit_usd) > 0
+        ? Number(upstream.data.credit_usd)
+        : null) ?? woolixSnap.credit_usd_rate ?? woolixCreditUsdRate();
+    const cfaCfg = mergeCfaConfig(readStoreConfig().cfa);
+    const cfaOffers = cfaUpstream.ok
+      ? mapCfaRewardsForStore(cfaUpstream.data, cfaCfg, creditUsd).map((o) => ({
           ...o,
-          cost: woolixOfferCostUsd(
-            (chevronUpstream.data.offers || []).find((r) => String(r.offer) === String(o.offer)),
-            woolixCreditUsdRate(),
+          cost: cfaWholesaleUsd(
+            (cfaUpstream.data.details || []).find((r) => cfaRewardKey(r) === o.offer),
+            creditUsd,
           ),
-        }),
-      )
-    : [];
-  const offers = (upstream.data.offers || []).map((o) => {
-    const cost = woolixOfferCostUsd(o, cvsListCreditUsd(upstream.data, o));
-    const avail = o.available != null ? Number(o.available) : null;
-    const row = {
-      offer: o.offer,
-      label: o.label || `CVS $${o.offer} off`,
-      cost,
-      available: avail,
-      max_qty: o.max_qty != null ? Number(o.max_qty) : 20,
-      sold_out: false,
-    };
-    row.sold_out = isCvsOfferSoldOut(row);
-    return row;
-  });
-  res.json({
-    ok: true,
-    woolix: {
-      credits_remaining: creditsLive ?? woolixSnap.credits_remaining,
-      credit_usd_rate: woolixSnap.credit_usd_rate ?? woolixCreditUsdRate(),
-      total_credits_used: woolixSnap.total_credits_used,
-    },
-    cvs: { offers: sortCvsOffersForDisplay(offers) },
-    chevron: { offers: chevronOffers, error: chevronUpstream.ok ? null : chevronUpstream.error || "Unavailable" },
-    cfa: { offers: cfaOffers, error: cfaUpstream.ok ? null : cfaUpstream.error || "Unavailable" },
-    storefront_url: PUBLIC_ORIGIN || "",
-  });
+        }))
+      : [];
+    const chevronOffers = chevronUpstream.ok
+      ? mapChevronOffersForStore(chevronUpstream.data.offers, mergeChevronConfig(readStoreConfig().chevron)).map(
+          (o) => ({
+            ...o,
+            cost: woolixOfferCostUsd(
+              (chevronUpstream.data.offers || []).find((r) => String(r.offer) === String(o.offer)),
+              creditUsd,
+            ),
+          }),
+        )
+      : [];
+    const offers = upstream.ok
+      ? (upstream.data.offers || []).map((o) => {
+          const cost = woolixOfferCostUsd(o, cvsListCreditUsd(upstream.data, o));
+          const avail = o.available != null ? Number(o.available) : null;
+          const row = {
+            offer: o.offer,
+            label: o.label || `CVS $${o.offer} off`,
+            cost,
+            available: avail,
+            max_qty: o.max_qty != null ? Number(o.max_qty) : 20,
+            sold_out: false,
+          };
+          row.sold_out = isCvsOfferSoldOut(row);
+          return row;
+        })
+      : [];
+    res.json({
+      ok: true,
+      woolix: {
+        credits_remaining: creditsLive ?? woolixSnap.credits_remaining,
+        credit_usd_rate: creditUsd,
+        total_credits_used: woolixSnap.total_credits_used,
+      },
+      cvs: {
+        offers: sortCvsOffersForDisplay(offers),
+        error: upstream.ok ? null : upstream.error || "Could not load CVS offers",
+      },
+      chevron: { offers: chevronOffers, error: chevronUpstream.ok ? null : chevronUpstream.error || "Unavailable" },
+      cfa: { offers: cfaOffers, error: cfaUpstream.ok ? null : cfaUpstream.error || "Unavailable" },
+      storefront_url: PUBLIC_ORIGIN || "",
+    });
+  } catch (e) {
+    console.error("admin shop error", e);
+    res.status(500).json({ error: customerFacingMessage(e.message, "Could not load admin shop.") });
+  }
 });
 
 app.post("/api/admin/chevron/purchase", async (req, res) => {
@@ -2765,6 +2814,10 @@ app.post("/api/admin/cvs/purchase", async (req, res) => {
   const offer = Number(body.offer);
   const qty = Number(body.qty) || 1;
   const note = String(body.note || "").trim().slice(0, 120);
+  if (!Number.isFinite(offer) || offer <= 0) {
+    res.status(400).json({ error: "Invalid coupon offer." });
+    return;
+  }
   try {
     const bought = await purchaseCvsFromWoolix(getCvsPurchaseCtx(), offer, qty);
     const { order, woolixOrderId, coupons, st, woolixCost, creditsUsed, creditsRemaining } = bought;

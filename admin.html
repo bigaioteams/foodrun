@@ -268,8 +268,13 @@ async function copyText(t,okMsg){
 function hdr(){return PASS?{"Content-Type":"application/json","X-Admin-Password":PASS}:{"Content-Type":"application/json"}}
 async function api(path,opts={}){
   const r=await fetch(path,{...opts,headers:{...hdr(),...opts.headers}});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(d.error||"Request failed");
+  const text=await r.text();
+  let d={};
+  try{d=JSON.parse(text)}catch{
+    if(!r.ok)throw new Error(text.trim().slice(0,120)||`HTTP ${r.status}`);
+    throw new Error("Server returned invalid JSON");
+  }
+  if(!r.ok)throw new Error(d.error||`Request failed (${r.status})`);
   return d;
 }
 
@@ -442,8 +447,9 @@ async function loadShopAdmin(){
       cred.textContent=`Woolix credits: ${rem} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + rewards on your key)`;
     }
   const offers=(data.cvs?.offers)||[];
+    const cvsShopErr=data.cvs?.error;
     if(!offers.length){
-      if(grid)grid.innerHTML=`<p style="color:var(--dim);padding:12px">No CVS offers available.</p>`;
+      if(grid)grid.innerHTML=`<p style="color:var(--dim);padding:12px">${cvsShopErr?`<span style="color:var(--warn)">${esc(cvsShopErr)}</span>`:"No CVS offers available."}</p>`;
     }else if(grid)grid.innerHTML=offers.map(o=>{
       const cost=o.cost!=null?moneyNum(o.cost):"—";
       const stock=o.sold_out?"Sold out":o.available!=null?`${o.available} in stock`:"In stock";
@@ -456,6 +462,7 @@ async function loadShopAdmin(){
         </div>
       </div>`;
     }).join("");
+    if(cvsShopErr&&offers.length&&grid)grid.insertAdjacentHTML("afterbegin",`<p class="lede warn" style="margin:0 0 10px;font-size:12px">${esc(cvsShopErr)}</p>`);
     if(grid&&offers.length)bindAdminShopBuyButtons(grid,"/api/admin/cvs/purchase","CVS purchase");
     const chOffers=(data.chevron?.offers)||[];
     if(chevronGrid){
@@ -495,7 +502,13 @@ async function loadShopAdmin(){
         }).join("");
       }
     }
-  }catch(e){toast(e.message);if(grid)grid.innerHTML="";if(chevronGrid)chevronGrid.innerHTML="";if(cfaGrid)cfaGrid.innerHTML="";}
+  }catch(e){
+    toast(e.message,1);
+    const msg=`<p class="lede warn" style="padding:12px;margin:0">${esc(e.message||"Could not load shop")}</p>`;
+    if(grid&&!grid.querySelector(".admin-shop-card"))grid.innerHTML=msg;
+    if(chevronGrid&&!chevronGrid.querySelector(".admin-shop-card"))chevronGrid.innerHTML=msg;
+    if(cfaGrid&&!cfaGrid.querySelector(".admin-shop-card"))cfaGrid.innerHTML=msg;
+  }
 }
 $("#shopref")?.addEventListener("click",()=>loadShopAdmin());
 
