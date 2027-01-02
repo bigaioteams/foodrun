@@ -563,10 +563,32 @@ function adminOk(req) {
   return h === ADMIN_PASS;
 }
 
+function orderReferencesJobId(order, jobId) {
+  const jid = String(jobId || "").trim();
+  if (!order || !jid) return false;
+  if (String(order.job_id) === jid) return true;
+  if (Array.isArray(order.job_ids) && order.job_ids.some((id) => String(id) === jid)) return true;
+  if (Array.isArray(order.cvs_coupons) && order.cvs_coupons.some((c) => String(c?.job_id) === jid))
+    return true;
+  return false;
+}
+
 function findLoggedOrder(jobId) {
   const jid = String(jobId || "").trim();
   if (!jid) return null;
-  return readOrders().find((o) => String(o.job_id) === jid) || null;
+  return readOrders().find((o) => orderReferencesJobId(o, jid)) || null;
+}
+
+/** Woolix CFA order id to stream for /qrcode.png (may differ from AioGrub batch job_id). */
+function cfaWoolixQrOrderId(order, requestedId) {
+  const req = String(requestedId || "").trim();
+  if (!order) return req;
+  if (Array.isArray(order.job_ids) && order.job_ids.some((id) => String(id) === req)) return req;
+  const couponHit = (order.cvs_coupons || []).find((c) => String(c?.job_id) === req);
+  if (couponHit?.job_id) return String(couponHit.job_id);
+  if (String(order.job_id) === req && order.job_ids?.[0]) return String(order.job_ids[0]);
+  if (order.job_ids?.[0]) return String(order.job_ids[0]);
+  return req;
 }
 
 function isCvsLoggedOrder(order) {
@@ -1862,11 +1884,12 @@ app.get("/api/cfa/orders/:jobId/qrcode.png", async (req, res) => {
   const access = canAccessOrderJob(req, res, jobId);
   if (!access.ok) return;
   const logged = access.order || findLoggedOrder(jobId);
-  if (logged?.brand !== "cfa") {
+  if (!isCfaLoggedOrder(logged)) {
     res.status(404).json({ error: "QR code not found for this order." });
     return;
   }
-  const ok = await streamCfaQrPng(API_BASE, API_KEY, jobId, res);
+  const woolixOrderId = cfaWoolixQrOrderId(logged, jobId);
+  const ok = await streamCfaQrPng(API_BASE, API_KEY, woolixOrderId, res);
   if (!ok) res.status(404).json({ error: "QR code not ready yet." });
 });
 
