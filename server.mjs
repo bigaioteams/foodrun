@@ -1790,7 +1790,7 @@ app.post("/api/cvs/purchase", async (req, res) => {
     res.status(404).json({ error: "That coupon is not available." });
     return;
   }
-  if (row.available === 0) {
+  if (isCvsOfferSoldOut(row)) {
     res.status(409).json({ error: "Sold out." });
     return;
   }
@@ -1904,7 +1904,7 @@ app.post("/api/chevron/purchase", async (req, res) => {
     res.status(404).json({ error: "Chevron & Texaco rewards are not available right now." });
     return;
   }
-  if (row.available === 0) {
+  if (isCvsOfferSoldOut(row)) {
     res.status(409).json({ error: "Sold out." });
     return;
   }
@@ -2782,6 +2782,10 @@ app.get("/api/admin/shop", async (req, res) => {
   try {
     const woolixSnap = woolixSummary();
     const upstream = await fetchCvsOffersUpstream();
+    if (creditsLive == null && upstream.ok) {
+      const fromOffers = upstream.data?.credits_remaining ?? upstream.data?.credit_remaining;
+      if (fromOffers != null && fromOffers !== "") creditsLive = fromOffers;
+    }
     const chevronUpstream = await fetchChevronOffersUpstream();
     const cfaUpstream = await fetchCfaCatalogUpstream();
     const creditUsd =
