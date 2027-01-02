@@ -22,6 +22,23 @@ import {
   normalizeChevronPurchasePatch,
 } from "./lib/chevron-pricing.mjs";
 import {
+  cfaDeliverableFromReceipt,
+  cfaRewardKey,
+  customerPriceForCfaReward,
+  mapCfaRewardsForStore,
+  mergeCfaConfig,
+  normalizeCfaPurchasePatch,
+  cfaWholesaleUsd,
+} from "./lib/cfa-pricing.mjs";
+import {
+  fetchCfaOptions,
+  fetchCfaRewards,
+  fetchCfaStores,
+  fetchCfaWoolixOrder,
+  placeCfaWoolixOrder,
+  streamCfaQrPng,
+} from "./lib/cfa-woolix.mjs";
+import {
   fetchRewardsOffersUpstream,
   fetchRewardsWoolixOrderById,
   placeRewardsWoolixOrder,
@@ -292,12 +309,14 @@ function readStoreConfig() {
     c.payments = mergePayments(c.payments);
     c.cvs = mergeCvsConfig(c.cvs);
     c.chevron = mergeChevronConfig(c.chevron);
+    c.cfa = mergeCfaConfig(c.cfa);
     return c;
   } catch {
     return {
       payments: defaultPayments(),
       cvs: mergeCvsConfig({}),
       chevron: mergeChevronConfig({}),
+      cfa: mergeCfaConfig({}),
     };
   }
 }
@@ -329,7 +348,16 @@ function writeStoreConfig(patch) {
         : { ...prev.prices, ...incoming.prices },
     };
   } else if (cur.chevron) next.chevron = mergeChevronConfig(cur.chevron);
-  if (patch?.discount != null || patch?.cvs || patch?.chevron) next.config_updated_at = new Date().toISOString();
+  if (patch?.cfa) {
+    const prev = mergeCfaConfig(cur.cfa);
+    const incoming = normalizeCfaPurchasePatch(patch.cfa) || prev;
+    next.cfa = {
+      markupPercent: incoming.markupPercent,
+      prices: patch.cfa.replacePrices ? { ...incoming.prices } : { ...prev.prices, ...incoming.prices },
+    };
+  } else if (cur.cfa) next.cfa = mergeCfaConfig(cur.cfa);
+  if (patch?.discount != null || patch?.cvs || patch?.chevron || patch?.cfa)
+    next.config_updated_at = new Date().toISOString();
   else if (body.discount == null && cur.discount != null) next.discount = cur.discount;
   if (!body.customer_accounts && cur.customer_accounts) next.customer_accounts = cur.customer_accounts;
   delete next.key;
@@ -537,19 +565,29 @@ function findLoggedOrder(jobId) {
 
 function isCvsLoggedOrder(order) {
   if (!order) return false;
-  if (order.brand === "cvs" || order.brand === "chevron") return true;
+  if (order.brand === "cvs" || order.brand === "chevron" || order.brand === "cfa") return true;
   const bn = String(order.brand_name || "").toLowerCase();
-  if (bn === "cvs" || bn.includes("chevron") || bn.includes("texaco")) return true;
+  if (bn === "cvs" || bn.includes("chevron") || bn.includes("texaco") || bn.includes("chick-fil-a"))
+    return true;
   if (Array.isArray(order.cvs_coupons) && order.cvs_coupons.length) return true;
+  if (order.cfa_receipt && typeof order.cfa_receipt === "object") return true;
   const sum = String(order.items_summary || "").toLowerCase();
-  if (sum.includes("cvs") || sum.includes("chevron") || sum.includes("texaco")) return true;
+  if (
+    sum.includes("cvs") ||
+    sum.includes("chevron") ||
+    sum.includes("texaco") ||
+    sum.includes("chick-fil-a")
+  )
+    return true;
   return false;
 }
 
 function rewardsSegmentForOrder(order) {
   if (order?.brand === "chevron") return "chevron";
+  if (order?.brand === "cfa") return "cfa";
   const sum = String(order?.items_summary || order?.brand_name || "").toLowerCase();
   if (sum.includes("chevron") || sum.includes("texaco")) return "chevron";
+  if (sum.includes("chick-fil-a")) return "cfa";
   return "cvs";
 }
 
@@ -559,10 +597,12 @@ async function fetchCvsWoolixOrderById(orderId) {
 
 async function enrichCvsLoggedOrder(order) {
   if (!order || !isCvsLoggedOrder(order)) return order;
+  if (order.brand === "cfa") return enrichCfaLoggedOrder(order);
   if (Array.isArray(order.cvs_coupons) && order.cvs_coupons.length) return order;
   const oid = String(order.woolix_cvs_order_id || order.job_id || "").trim();
   if (!oid) return order;
   const segment = rewardsSegmentForOrder(order);
+  if (segment === "cfa") return enrichCfaLoggedOrder(order);
   const { coupons, woolixOrder } = await waitForRewardsCouponsFromWoolix(segment, oid, {
     maxMs: 12_000,
     intervalMs: 1500,
@@ -577,6 +617,57 @@ async function enrichCvsLoggedOrder(order) {
   };
   upsertOrder(DATA_DIR, next);
   return next;
+}
+
+async function enrichCfaLoggedOrder(order) {
+  if (!order || order.brand !== "cfa") return order;
+  if (order.cfa_receipt && order.cfa_receipt.email) return order;
+  const oid = String(order.job_id || "").trim();
+  if (!oid) return order;
+  const { woolixOrder } = await waitForCfaWoolixOrder(oid, { maxMs: 12_000, intervalMs: 1500 });
+  const receipt = woolixOrder?.receipt;
+  if (!receipt || typeof receipt !== "object") return order;
+  const deliverable = cfaDeliverableFromReceipt(receipt, {
+    job_id: oid,
+    reward_name: order.cfa_reward_name,
+    expires_on: order.cfa_expires_on,
+    store_name: order.store_name,
+  });
+  const next = {
+    ...order,
+    status: String(woolixOrder?.status || order.status || "").toLowerCase() || order.status,
+    cfa_receipt: receipt,
+    cvs_coupons: [deliverable],
+    cvs_label: order.cvs_label || order.items_summary,
+  };
+  upsertOrder(DATA_DIR, next);
+  return next;
+}
+
+async function waitForCfaWoolixOrder(orderId, opts = {}) {
+  const maxMs = opts.maxMs ?? 120_000;
+  const intervalMs = opts.intervalMs ?? 2000;
+  const started = Date.now();
+  let lastOrder = null;
+  while (Date.now() - started < maxMs) {
+    const woolix = await fetchCfaWoolixOrder(API_BASE, API_KEY, orderId);
+    if (woolix.ok && woolix.data) {
+      lastOrder = woolix.data;
+      const st = String(woolix.data.status || "").toLowerCase();
+      const receipt = woolix.data.receipt;
+      if (st === "confirmed" && receipt && typeof receipt === "object") {
+        return { woolixOrder: woolix.data, receipt };
+      }
+      if (st === "failed") {
+        throw new Error(woolix.data.error || woolix.data.message || "Chick-fil-A order failed");
+      }
+      if (st === "dry_run") {
+        return { woolixOrder: woolix.data, receipt: receipt || null };
+      }
+    }
+    await sleepMs(intervalMs);
+  }
+  return { woolixOrder: lastOrder, receipt: lastOrder?.receipt || null };
 }
 
 function sleepMs(ms) {
@@ -612,14 +703,17 @@ async function waitForCvsCouponsFromWoolix(orderId, opts = {}) {
 function cvsOrderStatusPayload(jobId, order, { admin = false } = {}) {
   const coupons = Array.isArray(order?.cvs_coupons) ? order.cvs_coupons : [];
   const chevron = order?.brand === "chevron" || rewardsSegmentForOrder(order) === "chevron";
+  const cfa = order?.brand === "cfa" || rewardsSegmentForOrder(order) === "cfa";
   return {
     ok: true,
     job_id: jobId,
     status: order?.status || "confirmed",
-    receipt_ready: false,
-    cvs: !chevron,
+    receipt_ready: cfa && order?.cfa_receipt?.qr_code ? true : false,
+    cvs: !chevron && !cfa,
     chevron,
+    cfa,
     rewards: true,
+    cfa_receipt: order?.cfa_receipt || null,
     cvs_coupons: coupons,
     order: admin ? order : publicLoggedOrder(order),
   };
@@ -707,6 +801,21 @@ function mapChevronOffersForStore(woolixOffers, chevronCfg) {
     row.sold_out = isCvsOfferSoldOut(row);
     return row;
   });
+}
+
+function findCfaRewardDetail(woolixData, rewardName) {
+  const want = String(rewardName || "").trim();
+  const details = Array.isArray(woolixData?.details) ? woolixData.details : [];
+  return details.find(
+    (d) =>
+      cfaRewardKey(d) === want ||
+      String(d.formatted || "").trim() === want ||
+      String(d.reward || "").trim() === want,
+  );
+}
+
+async function fetchCfaCatalogUpstream() {
+  return fetchCfaRewards(API_BASE, API_KEY);
 }
 
 async function fetchWoolixOrder(jobId) {
@@ -1570,6 +1679,199 @@ app.post("/api/chevron/purchase", async (req, res) => {
   }
 });
 
+app.get("/api/cfa/rewards", async (_req, res) => {
+  const woolix = await fetchCfaCatalogUpstream();
+  if (!woolix.ok) {
+    res
+      .status(woolix.status === 503 ? 503 : 502)
+      .json({ error: customerFacingMessage(woolix.error, "Could not load Chick-fil-A menu right now.") });
+    return;
+  }
+  const creditUsd = woolixCreditUsdRate();
+  const cfaCfg = mergeCfaConfig(readStoreConfig().cfa);
+  const offers = mapCfaRewardsForStore(woolix.data, cfaCfg, creditUsd);
+  const breakfast = offers.filter((o) => o.daypart === "breakfast");
+  const lunch = offers.filter((o) => o.daypart === "lunch" || o.daypart === "any");
+  res.json({ ok: true, offers, breakfast, lunch, credit_usd: creditUsd });
+});
+
+app.get("/api/cfa/stores", async (req, res) => {
+  const zip = String(req.query.zip || "").trim();
+  const woolix = await fetchCfaStores(API_BASE, API_KEY, zip);
+  if (!woolix.ok) {
+    res
+      .status(woolix.status === 400 ? 400 : woolix.status === 503 ? 503 : 502)
+      .json({ error: customerFacingMessage(woolix.error, "Could not find stores.") });
+    return;
+  }
+  res.json({ ok: true, stores: woolix.data.stores || [], total: woolix.data.total ?? 0 });
+});
+
+app.get("/api/cfa/options", async (req, res) => {
+  const reward_name = String(req.query.reward_name || req.query.reward || "").trim();
+  const location_number = String(req.query.location_number || req.query.store || "").trim();
+  const woolix = await fetchCfaOptions(API_BASE, API_KEY, {
+    reward_name,
+    location_number: location_number || undefined,
+  });
+  if (!woolix.ok) {
+    res
+      .status(woolix.status === 400 ? 400 : 502)
+      .json({ error: customerFacingMessage(woolix.error, "Could not load options.") });
+    return;
+  }
+  res.json({ ok: true, ...woolix.data });
+});
+
+app.get("/api/cfa/orders/:jobId/qrcode.png", async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  if (!jobId) {
+    res.status(400).json({ error: "job_id required" });
+    return;
+  }
+  const access = canAccessOrderJob(req, res, jobId);
+  if (!access.ok) return;
+  const logged = access.order || findLoggedOrder(jobId);
+  if (logged?.brand !== "cfa") {
+    res.status(404).json({ error: "QR code not found for this order." });
+    return;
+  }
+  const ok = await streamCfaQrPng(API_BASE, API_KEY, jobId, res);
+  if (!ok) res.status(404).json({ error: "QR code not ready yet." });
+});
+
+app.post("/api/cfa/purchase", async (req, res) => {
+  const cfg = readStoreConfig();
+  const balCfg = mergePayments(cfg.payments).balance;
+  if (balCfg.enabled === false) {
+    res.status(400).json({ error: "Pay with balance is not enabled." });
+    return;
+  }
+  const user = requireSessionUser(req, res);
+  if (!user) return;
+  const body = req.body || {};
+  const reward_name = String(body.reward_name || body.reward || "").trim();
+  const location_number = String(body.location_number || body.store || "").trim();
+  if (!reward_name || !location_number) {
+    res.status(400).json({ error: "Pick a store and menu item." });
+    return;
+  }
+  const woolixCat = await fetchCfaCatalogUpstream();
+  if (!woolixCat.ok) {
+    res.status(502).json({ error: customerFacingMessage(woolixCat.error, "Could not verify menu.") });
+    return;
+  }
+  const detail = findCfaRewardDetail(woolixCat.data, reward_name);
+  if (!detail) {
+    res.status(404).json({ error: "That menu item is not available today." });
+    return;
+  }
+  const creditUsd = woolixCreditUsdRate();
+  const cfaCfg = mergeCfaConfig(cfg.cfa);
+  const total = customerPriceForCfaReward(detail, cfaCfg, creditUsd);
+  if (total <= 0) {
+    res.status(400).json({ error: "This item is not available for purchase right now." });
+    return;
+  }
+  const fulfillment = Number(body.fulfillment_method);
+  const fulfillment_method = fulfillment === 2 ? 2 : 1;
+  const selections =
+    body.selections && typeof body.selections === "object" && !Array.isArray(body.selections)
+      ? body.selections
+      : {};
+  const first_name = String(body.first_name || "Alex").trim().slice(0, 40) || "Alex";
+  const last_name = String(body.last_name || "Reed").trim().slice(0, 40) || "Reed";
+  let deducted = false;
+  const label = String(detail.reward || reward_name);
+  try {
+    deductBalance(DATA_DIR, user.id, total, `Chick-fil-A: ${label}`);
+    deducted = true;
+    const idem = randomUUID();
+    const placed = await placeCfaWoolixOrder(
+      API_BASE,
+      API_KEY,
+      {
+        location_number,
+        reward_name: cfaRewardKey(detail) || reward_name,
+        selections,
+        fulfillment_method,
+        first_name,
+        last_name,
+        submit: true,
+      },
+      idem,
+    );
+    const jobId = String(placed.job_id || placed.id || "").trim();
+    if (!jobId) throw new Error("Order did not return a job id");
+    const { woolixOrder, receipt } = await waitForCfaWoolixOrder(jobId, { maxMs: 120_000, intervalMs: 2500 });
+    const st = String(woolixOrder?.status || placed.status || "queued").toLowerCase();
+    if (st === "failed") {
+      throw new Error(woolixOrder?.error || "Order failed");
+    }
+    if (!receipt || typeof receipt !== "object") {
+      throw new Error("Order is still processing — check Track order in a minute.");
+    }
+    const woolixCost = cfaWholesaleUsd(detail, creditUsd);
+    const creditsUsed = woolixCreditsFromObject(woolixOrder) ?? (Number(receipt.credit_used) || null);
+    const deliverable = cfaDeliverableFromReceipt(receipt, {
+      job_id: jobId,
+      reward_name: cfaRewardKey(detail) || reward_name,
+      expires_on: detail.expires_on,
+      store_name: receipt.vendor_name,
+    });
+    upsertOrder(DATA_DIR, {
+      id: randomUUID(),
+      logged_at: new Date().toISOString(),
+      job_id: jobId,
+      status: st === "confirmed" ? "confirmed" : st || "queued",
+      brand: "cfa",
+      brand_name: "Chick-fil-A",
+      store_name: receipt.vendor_name || location_number,
+      items_summary: `${label} @ ${receipt.vendor_name || "Chick-fil-A"}`,
+      cvs_label: label,
+      cfa_reward_name: cfaRewardKey(detail) || reward_name,
+      cfa_expires_on: detail.expires_on || null,
+      cfa_receipt: receipt,
+      payment_method: "balance",
+      balance_charged: total,
+      customer_total: moneyUsd(total),
+      woolix_cost_usd: woolixCost > 0 ? woolixCost : null,
+      api_subtotal: woolixCost > 0 ? moneyUsd(woolixCost) : null,
+      credits_used: creditsUsed,
+      credits_remaining: receipt.credit_remaining ?? null,
+      user_id: user.id,
+      user_email: user.email,
+      cvs_coupons: [deliverable],
+    });
+    syncUsersToStoreConfig();
+    const fresh = publicUser(findUserById(DATA_DIR, user.id));
+    res.json({
+      ok: true,
+      status: st,
+      order_id: jobId,
+      coupons: [deliverable],
+      cfa_receipt: receipt,
+      total,
+      unit_price: total,
+      balance: fresh?.balance ?? 0,
+    });
+  } catch (e) {
+    if (deducted) {
+      try {
+        creditBalance(DATA_DIR, user.id, total, "Chick-fil-A order failed — refund");
+        syncUsersToStoreConfig();
+      } catch {
+        /* */
+      }
+    }
+    const code = e.message === "Insufficient balance." ? 402 : e.status || 502;
+    res.status(code).json({
+      error: customerFacingMessage(e.message, "Could not complete your order."),
+      code: e.code || null,
+    });
+  }
+});
+
 app.get("/api/orders/mine", (req, res) => {
   const user = requireSessionUser(req, res);
   if (!user) return;
@@ -2075,6 +2377,37 @@ app.get("/api/admin/chevron/offers", async (req, res) => {
   res.json({ ok: true, byOffer });
 });
 
+app.get("/api/admin/cfa/offers", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const woolix = await fetchCfaCatalogUpstream();
+  if (!woolix.ok) {
+    res
+      .status(woolix.status === 503 ? 503 : 502)
+      .json({ error: woolix.error || "Could not load Chick-fil-A menu" });
+    return;
+  }
+  const creditUsd = woolixCreditUsdRate();
+  const cfaCfg = mergeCfaConfig(readStoreConfig().cfa);
+  const byOffer = {};
+  for (const d of woolix.data.details || []) {
+    const key = cfaRewardKey(d);
+    if (!key) continue;
+    byOffer[key] = {
+      cost: cfaWholesaleUsd(d, creditUsd),
+      credits: Number(d.credits) || null,
+      retail_price: d.retail_price ?? null,
+      customerPrice: customerPriceForCfaReward(d, cfaCfg, creditUsd),
+      label: d.reward || key,
+      expires_on: d.expires_on || null,
+      daypart: d.daypart || null,
+    };
+  }
+  res.json({ ok: true, byOffer, markupPercent: cfaCfg.markupPercent });
+});
+
 /** Re-read Woolix CVS order and estimate validity from expiration (no register check API). */
 app.post("/api/admin/cvs/check", async (req, res) => {
   if (!adminOk(req)) {
@@ -2138,10 +2471,22 @@ app.get("/api/admin/shop", async (req, res) => {
   const woolixSnap = woolixSummary();
   const upstream = await fetchCvsOffersUpstream();
   const chevronUpstream = await fetchChevronOffersUpstream();
+  const cfaUpstream = await fetchCfaCatalogUpstream();
   if (!upstream.ok) {
     res.status(upstream.status === 503 ? 503 : 502).json({ error: upstream.error || "Could not load CVS offers" });
     return;
   }
+  const creditUsd = woolixCreditUsdRate();
+  const cfaCfg = mergeCfaConfig(readStoreConfig().cfa);
+  const cfaOffers = cfaUpstream.ok
+    ? mapCfaRewardsForStore(cfaUpstream.data, cfaCfg, creditUsd).map((o) => ({
+        ...o,
+        cost: cfaWholesaleUsd(
+          (cfaUpstream.data.details || []).find((r) => cfaRewardKey(r) === o.offer),
+          creditUsd,
+        ),
+      }))
+    : [];
   const chevronOffers = chevronUpstream.ok
     ? mapChevronOffersForStore(chevronUpstream.data.offers, mergeChevronConfig(readStoreConfig().chevron)).map(
         (o) => ({
@@ -2176,6 +2521,7 @@ app.get("/api/admin/shop", async (req, res) => {
     },
     cvs: { offers: sortCvsOffersForDisplay(offers) },
     chevron: { offers: chevronOffers, error: chevronUpstream.ok ? null : chevronUpstream.error || "Unavailable" },
+    cfa: { offers: cfaOffers, error: cfaUpstream.ok ? null : cfaUpstream.error || "Unavailable" },
     storefront_url: PUBLIC_ORIGIN || "",
   });
 });
@@ -2334,6 +2680,14 @@ app.put("/api/admin/config", (req, res) => {
   if (body.chevron != null) {
     try {
       body.chevron = normalizeChevronPurchasePatch(body.chevron);
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+      return;
+    }
+  }
+  if (body.cfa != null) {
+    try {
+      body.cfa = normalizeCfaPurchasePatch(body.cfa);
     } catch (e) {
       res.status(400).json({ error: e.message });
       return;

@@ -132,6 +132,9 @@
       <div id="admincvsshop" class="admin-shop-grid"></div>
       <h4 style="margin:18px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">Chevron &amp; Texaco Rewards</h4>
       <div id="adminchevronshop" class="admin-shop-grid"></div>
+      <h4 style="margin:18px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">Chick-fil-A Rewards</h4>
+      <p style="font-size:12px;color:var(--dim);margin:-4px 0 10px">Placed on the storefront with ZIP + restaurant. Listed here for wholesale reference.</p>
+      <div id="admincfashop" class="admin-shop-grid"></div>
     </div>
     <div class="admin-panel">
       <h3 style="margin:0 0 8px">Restaurant food</h3>
@@ -183,6 +186,21 @@
       <div class="admin-toolbar" style="margin:0">
         <button type="button" class="btn ghost" id="chevronrefcost">Refresh your costs</button>
         <button type="button" class="btn" id="chevronsave">Save Chevron pricing</button>
+      </div>
+    </div>
+    <div class="admin-panel">
+      <h3 style="margin:0 0 12px">Chick-fil-A Rewards retail pricing</h3>
+      <p style="font-size:13px;color:var(--dim);margin:0 0 12px;line-height:1.45">
+        Daily menu rewards — wholesale is usage credits × your credit rate. Set markup % and optional fixed $ per item key from Woolix.
+      </p>
+      <div class="field"><label>Markup % on Woolix cost</label>
+        <input type="number" id="cfamarkup" min="0" max="500" step="1" placeholder="400"></div>
+      <p id="cfapricemeta" style="font-size:12px;color:var(--dim);margin:0 0 8px;line-height:1.45"></p>
+      <p id="cfacosterr" class="hidden" style="font-size:12px;color:var(--warn);margin:0 0 10px"></p>
+      <div id="cfapricegrid" class="admin-cvs-denom-grid"></div>
+      <div class="admin-toolbar" style="margin:0">
+        <button type="button" class="btn ghost" id="cfarefcost">Refresh menu costs</button>
+        <button type="button" class="btn" id="cfasave">Save Chick-fil-A pricing</button>
       </div>
     </div>
     <div class="admin-panel">
@@ -410,9 +428,11 @@ function bindAdminShopBuyButtons(grid, purchasePath, labelDone){
 async function loadShopAdmin(){
   const grid=$("#admincvsshop");
   const chevronGrid=$("#adminchevronshop");
+  const cfaGrid=$("#admincfashop");
   const cred=$("#shopcredits");
   if(grid)grid.innerHTML=`<p style="color:var(--dim);padding:12px">Loading…</p>`;
   if(chevronGrid)chevronGrid.innerHTML=`<p style="color:var(--dim);padding:12px">Loading…</p>`;
+  if(cfaGrid)cfaGrid.innerHTML=`<p style="color:var(--dim);padding:12px">Loading…</p>`;
   try{
     const data=await api("/api/admin/shop");
     const w=data.woolix||{};
@@ -457,7 +477,24 @@ async function loadShopAdmin(){
         bindAdminShopBuyButtons(chevronGrid,"/api/admin/chevron/purchase","Chevron & Texaco purchase");
       }
     }
-  }catch(e){toast(e.message);if(grid)grid.innerHTML="";if(chevronGrid)chevronGrid.innerHTML="";}
+    const cfaOffers=(data.cfa?.offers)||[];
+    if(cfaGrid){
+      if(!cfaOffers.length){
+        const err=data.cfa?.error;
+        cfaGrid.innerHTML=`<p style="color:var(--dim);padding:12px">${err?esc(err):"No Chick-fil-A menu items today."}</p>`;
+      }else{
+        cfaGrid.innerHTML=cfaOffers.slice(0,24).map(o=>{
+          const cost=o.cost!=null?moneyNum(o.cost):"—";
+          const retail=o.price!=null?moneyNum(o.price):"—";
+          return `<div class="admin-shop-card">
+            <strong>${esc(o.label||"Reward")}</strong>
+            <p class="shop-meta">Wholesale ${cost} · Customer ${retail}${o.expires_on?` · exp ${esc(o.expires_on)}`:""}</p>
+            <a href="/" target="_blank" rel="noopener" class="btn ghost" style="text-decoration:none">Order on storefront</a>
+          </div>`;
+        }).join("");
+      }
+    }
+  }catch(e){toast(e.message);if(grid)grid.innerHTML="";if(chevronGrid)chevronGrid.innerHTML="";if(cfaGrid)cfaGrid.innerHTML="";}
 }
 $("#shopref")?.addEventListener("click",()=>loadShopAdmin());
 
@@ -518,7 +555,7 @@ async function loadStats(){
 function isCvsOrder(o){
   const sum=String(o.items_summary||"").toLowerCase();
   const bn=String(o.brand_name||"").toLowerCase();
-  return o.brand==="cvs"||o.brand==="chevron"||bn==="cvs"||bn.includes("chevron")||bn.includes("texaco")||sum.includes("cvs")||sum.includes("chevron")||sum.includes("texaco");
+  return o.brand==="cvs"||o.brand==="chevron"||o.brand==="cfa"||bn==="cvs"||bn.includes("chevron")||bn.includes("texaco")||bn.includes("chick-fil-a")||sum.includes("cvs")||sum.includes("chevron")||sum.includes("texaco")||sum.includes("chick-fil-a");
 }
 function parseMoneyUsdAdmin(s){
   if(s==null||s==="")return NaN;
@@ -806,7 +843,8 @@ function showAdminCvsOrderModal(jobId,o,coupons,meta){
   const oid=o.woolix_cvs_order_id||o.job_id||jobId;
   const statusLine=meta?.status?`<p style="font-size:12px;color:var(--dim);margin:0 0 8px">Woolix status: <strong>${esc(meta.status)}</strong></p>`:"";
   const note=meta?.note?`<p style="font-size:11px;color:var(--dim);margin:0 0 10px;line-height:1.4">${esc(meta.note)}</p>`:"";
-  const title=o.brand==="chevron"||String(o.brand_name||"").toLowerCase().includes("chevron")?"Chevron & Texaco order":"CVS order";
+  const bn=String(o.brand_name||"").toLowerCase();
+  const title=o.brand==="cfa"||bn.includes("chick-fil-a")?"Chick-fil-A order":o.brand==="chevron"||bn.includes("chevron")?"Chevron & Texaco order":"CVS order";
   const html=`<h3>${esc(title)}</h3>
         <p class="lede" style="margin:0 0 10px">${esc(o.items_summary||o.cvs_label||"CVS coupons")} · ${esc(o.customer_total||"")} · ${esc(o.user_email||"")}</p>
         <p style="font-size:12px;color:var(--dim);margin:0 0 8px">Order ID: <code>${esc(oid)}</code></p>
@@ -1199,6 +1237,79 @@ $("#chevronmarkup")?.addEventListener("input",()=>{
   renderChevronPriceInputs(prices);
 });
 $("#chevronrefcost").onclick=()=>loadChevronAdminCosts();
+let cfaAdminCosts={};
+function cfaRetailPreview(key,prices,markup){
+  const fixed=prices&&prices[key]!=null?Number(prices[key]):null;
+  if(Number.isFinite(fixed)&&fixed>=0)return fixed;
+  const cost=Number(cfaAdminCosts[key]?.cost);
+  if(!Number.isFinite(cost)||cost<=0)return null;
+  const pct=Number(markup);
+  return Math.round(cost*(1+(Number.isFinite(pct)?pct:0)/100)*100)/100;
+}
+function renderCfaPriceInputs(prices){
+  const markup=Number($("#cfamarkup")?.value??400);
+  const meta=$("#cfapricemeta");
+  const keys=Object.keys(cfaAdminCosts).sort();
+  if(meta)meta.textContent=keys.length?`${keys.length} item(s) on today’s menu — fixed $ overrides markup per row.`:"Refresh menu costs to load today’s catalog.";
+  $("#cfapricegrid").innerHTML=keys.length?keys.map(key=>{
+    const row=cfaAdminCosts[key];
+    const cost=row?.cost>0?moneyNum(row.cost):"—";
+    const retail=cfaRetailPreview(key,prices,markup);
+    const val=prices&&prices[key]!=null?String(prices[key]):"";
+    return `<label class="cvs-denom-cell">
+      <span class="cvs-denom-lbl">${esc(row.label||key)}</span>
+      <span class="cvs-denom-stat"><span>Wholesale</span><strong>${cost}</strong></span>
+      <span class="cvs-denom-stat accent"><span>Customer pays</span><strong>${retail!=null?moneyNum(retail):"—"}</strong></span>
+      <span class="cvs-denom-fixed-lbl">Fixed override $ (optional)</span>
+      <input type="number" min="0" step="0.01" data-cfa-key="${esc(key)}" placeholder="Markup only" value="${val!==""?esc(val):""}">
+    </label>`;
+  }).join(""):`<p style="color:var(--dim);font-size:13px">No menu items loaded.</p>`;
+}
+async function loadCfaAdminCosts(opts={}){
+  const errEl=$("#cfacosterr");
+  try{
+    const r=await api("/api/admin/cfa/offers");
+    cfaAdminCosts=r.byOffer||{};
+    if(errEl){errEl.classList.add("hidden");errEl.textContent="";}
+    const cfg=await api("/api/admin/config").catch(()=>null);
+    if(cfg?.cfa?.markupPercent!=null)$("#cfamarkup").value=cfg.cfa.markupPercent;
+    renderCfaPriceInputs(cfg?.cfa?.prices||{});
+    if(!opts.silent)toast("Chick-fil-A costs updated");
+  }catch(e){
+    if(errEl){errEl.textContent=e.message||"Could not load menu";errEl.classList.remove("hidden");}
+    if(!opts.silent)toast(e.message||"Could not load costs",1);
+  }
+}
+$("#cfamarkup")?.addEventListener("input",()=>{
+  const prices={};
+  document.querySelectorAll("[data-cfa-key]").forEach(inp=>{
+    const k=inp.dataset.cfaKey;
+    const raw=inp.value.trim();
+    if(k&&raw)prices[k]=Number(raw);
+  });
+  renderCfaPriceInputs(prices);
+});
+$("#cfarefcost").onclick=()=>loadCfaAdminCosts();
+$("#cfasave").onclick=async()=>{
+  try{
+    const prices={};
+    document.querySelectorAll("[data-cfa-key]").forEach(inp=>{
+      const k=inp.dataset.cfaKey;
+      const raw=inp.value.trim();
+      if(!k||!raw)return;
+      const n=Number(raw);
+      if(!Number.isFinite(n)||n<0)throw new Error("Invalid fixed price");
+      prices[k]=n;
+    });
+    const markup=Number($("#cfamarkup").value);
+    if(!Number.isFinite(markup)||markup<0||markup>500)throw new Error("Markup must be 0–500");
+    const r=await api("/api/admin/config",{method:"PUT",body:JSON.stringify({cfa:{markupPercent:markup,prices,replacePrices:true}})});
+    $("#cfamarkup").value=r.config?.cfa?.markupPercent??markup;
+    renderCfaPriceInputs(r.config?.cfa?.prices||prices);
+    toast("Chick-fil-A pricing saved");
+    void loadCfaAdminCosts({silent:true});
+  }catch(e){toast(e.message)}
+};
 $("#chevronsave").onclick=async()=>{
   try{
     const prices={};
@@ -1273,6 +1384,10 @@ async function boot(){
     $("#chevronmarkup").value=chevron.markupPercent??0;
     renderChevronPriceInputs(chevron.prices||{});
     void loadChevronAdminCosts({silent:true});
+    const cfa=cfg.cfa||{};
+    $("#cfamarkup").value=cfa.markupPercent??400;
+    renderCfaPriceInputs(cfa.prices||{});
+    void loadCfaAdminCosts({silent:true});
     const p=cfg.payments||{};
     $("#pcryptomode").value=p.crypto?.mode||"nowpayments";
     $("#ppaycur").value=p.crypto?.payCurrency||"";

@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>AioGrub — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=aiogrub4">
+<link rel="stylesheet" href="foodrun.css?v=aiogrub5">
 </head>
 <body>
 
@@ -63,6 +63,16 @@
         <span class="cvs-promo-text">
           <strong>Chevron &amp; Texaco Rewards</strong>
           <span class="cvs-promo-sub">Fuel rewards accounts — login details delivered instantly</span>
+        </span>
+        <span class="cvs-promo-go" aria-hidden="true">→</span>
+      </button>
+      <button type="button" class="cvs-promo cfa-promo" id="cfapromo">
+        <span class="cvs-promo-logo" aria-hidden="true">
+          <img src="https://www.google.com/s2/favicons?domain=chick-fil-a.com&amp;sz=128" width="40" height="40" alt="">
+        </span>
+        <span class="cvs-promo-text">
+          <strong>Chick-fil-A Rewards</strong>
+          <span class="cvs-promo-sub">Daily menu rewards — pickup details &amp; scan code delivered instantly</span>
         </span>
         <span class="cvs-promo-go" aria-hidden="true">→</span>
       </button>
@@ -427,14 +437,21 @@ function isChevronRewardsOrder(o){
 }
 function rewardsOrderDetailHtml(order,coupons){
   const o=order||{};
+  const cfa=isCfaRewardsOrder(o);
   const chevron=isChevronRewardsOrder(o);
-  return `<p class="payhint good" style="margin:0 0 10px">${chevron?"Chevron & Texaco Rewards":"CVS ExtraCare coupons"}</p>
+  const kindLbl=cfa?"Chick-fil-A Rewards":chevron?"Chevron & Texaco Rewards":"CVS ExtraCare coupons";
+  const hint=cfa
+    ?"Use the pickup name and scan code at the restaurant. Profile login is below if you need the app."
+    :chevron
+    ?"Sign in to Chevron or Texaco Rewards with the credentials below."
+    :"Use ExtraCare # or phone at CVS · open barcode image at checkout.";
+  return `<p class="payhint good" style="margin:0 0 10px">${kindLbl}</p>
     <div class="receipt">
       <div class="r"><span class="k">Total</span><span class="v">${esc(o.customer_total||"")}</span></div>
       <div class="r"><span class="k">What you bought</span><span class="v">${esc(o.items_summary||o.cvs_label||"CVS coupons")}</span></div>
       <div class="r"><span class="k">Order ID</span><span class="v"><code>${esc(o.job_id||"")}</code></span></div>
     </div>
-    <p class="payhint" style="margin:12px 0 8px;font-size:12px">${chevron?"Sign in to Chevron or Texaco Rewards with the credentials below.":"Use ExtraCare # or phone at CVS · open barcode image at checkout."} Saved under <strong>Track order</strong>.</p>
+    <p class="payhint" style="margin:12px 0 8px;font-size:12px">${hint} Saved under <strong>Track order</strong>.</p>
     ${coupons.length?cvsCouponsBlock(coupons,o.cvs_label,rewardsCouponOptsForOrder(o)):'<p class="payhint warn">Coupon details not saved — contact support with the order ID above.</p>'}`;
 }
 function cvsOrderDetailHtml(order,coupons){return rewardsOrderDetailHtml(order,coupons);}
@@ -445,11 +462,11 @@ function openCustomerOrderDetail(jobId){
     .then(d=>{
       const ord=$("#orddet");
       if(!ord)return;
-      if(d.rewards||d.cvs||d.chevron||d.order?.brand==="cvs"||d.order?.brand==="chevron"){
+      if(d.rewards||d.cvs||d.chevron||d.cfa||d.order?.brand==="cvs"||d.order?.brand==="chevron"||d.order?.brand==="cfa"){
         const coupons=d.cvs_coupons||[];
         ord.innerHTML=rewardsOrderDetailHtml(d.order||{},coupons);
         const copts=rewardsCouponOptsForOrder(d.order||{});
-        const cfb=copts.rewardsKind==="chevron"?"Chevron & Texaco Rewards account":d.order?.cvs_label;
+        const cfb=copts.rewardsKind==="chevron"?"Chevron & Texaco Rewards account":copts.rewardsKind==="cfa"?(d.order?.cvs_label||"Chick-fil-A order"):d.order?.cvs_label;
         bindCvsCouponActions(ord,coupons,cfb,copts);
         return;
       }
@@ -539,13 +556,15 @@ function openOrderHistory(){
           const cls=st==="confirmed"?"ok":st==="failed"?"bad":"wait";
           const when=o.logged_at?new Date(o.logged_at).toLocaleString():"";
           const isCvs=o.brand==="cvs"||String(o.brand_name||"").toLowerCase()==="cvs"||String(o.items_summary||"").toLowerCase().includes("cvs");
-          const isRewards=isCvs||o.brand==="chevron"||String(o.brand_name||"").toLowerCase().includes("chevron")||String(o.items_summary||"").toLowerCase().includes("texaco");
+          const isCfa=o.brand==="cfa"||String(o.brand_name||"").toLowerCase().includes("chick-fil-a");
+          const isRewards=isCvs||o.brand==="chevron"||isCfa||String(o.brand_name||"").toLowerCase().includes("chevron")||String(o.items_summary||"").toLowerCase().includes("texaco");
+          const rewHint=isCfa?"Tap to view pickup &amp; scan code":isChevronRewardsOrder(o)?"Tap to view Rewards login details":"Tap to view ExtraCare coupons &amp; barcode";
           return `<button type="button" class="orderhist-row" data-job="${esc(o.job_id||"")}">
             <span class="orderhist-when">${esc(when)}</span>
             <strong>${esc(o.brand_name||o.brand||"Order")}</strong>
             <span class="orderhist-meta">${esc(o.store_name||"")} · ${esc(orderStatusLabel(st,o))}${o.customer_total?` · ${esc(o.customer_total)}`:""}</span>
             <span class="badge ${cls}">${esc(orderStatusLabel(st,o))}</span>
-            ${o.job_id?`<span class="orderhist-meta" style="margin-top:6px">${isRewards?(isChevronRewardsOrder(o)?"Tap to view Rewards login details":"Tap to view ExtraCare coupons &amp; barcode"):"Tap for details &amp; confirmation"}</span>`:""}
+            ${o.job_id?`<span class="orderhist-meta" style="margin-top:6px">${isRewards?rewHint:"Tap for details &amp; confirmation"}</span>`:""}
           </button>`;
         }).join("");
         box.querySelectorAll(".orderhist-row").forEach(btn=>{
@@ -1483,16 +1502,30 @@ $("#zipin").addEventListener("keydown",e=>{if(e.key==="Enter")$("#zipgo").click(
 $("#keybtn").onclick=openKey;
 $("#cvspromo")?.addEventListener("click",openCvsCoupons);
 $("#chevronpromo")?.addEventListener("click",openChevronRewards);
+$("#cfapromo")?.addEventListener("click",openCfaRewards);
 
+function isCfaRewardsOrder(o){
+  if(!o)return false;
+  if(o.brand==="cfa")return true;
+  const bn=String(o.brand_name||"").toLowerCase();
+  return bn.includes("chick-fil-a");
+}
 function isChevronRewardCoupon(c){
   if(!c||typeof c!=="object")return false;
   if(String(c.offer??"").toLowerCase()==="chevron")return true;
   if((c.email||c.password)&&!c.extracare_number&&!c.extracare)return true;
   return false;
 }
+function isCfaRewardCoupon(c){
+  if(!c||typeof c!=="object")return false;
+  if(String(c.offer??"").toLowerCase()==="cfa")return true;
+  if(c.loyalty_id||c.customer_name)return !c.extracare_number&&!c.extracare&&!isChevronRewardCoupon(c);
+  return false;
+}
 function rewardsCouponTitle(c,fallback,opts={}){
+  const cfa=opts.rewardsKind==="cfa"||isCfaRewardCoupon(c);
   const chevron=opts.rewardsKind==="chevron"||isChevronRewardCoupon(c);
-  const fb=fallback||(chevron?"Chevron & Texaco Rewards account":"CVS coupon");
+  const fb=fallback||(cfa?(c?.reward?`${c.reward}${c.store?` @ ${c.store}`:""}`:"Chick-fil-A reward order"):chevron?"Chevron & Texaco Rewards account":"CVS coupon");
   const lbl=String(c?.label||"").trim();
   if(lbl){
     if(chevron&&/cvs/i.test(lbl)&&/chevron/i.test(lbl))return fb;
@@ -1504,6 +1537,7 @@ function rewardsCouponTitle(c,fallback,opts={}){
     const n=Number(off);
     if(Number.isFinite(n)&&n>0&&!chevron)return `CVS $${n} off`;
     if(String(off).toLowerCase()==="chevron")return fb;
+    if(String(off).toLowerCase()==="cfa")return fb;
   }
   return fb;
 }
@@ -1515,7 +1549,9 @@ function joinRewardCopySections(parts,spaced){
   return spaced?list.join("\n\n"):list.join("\n");
 }
 function formatCvsCouponPlain(c,fallback,opts={}){
+  const cfa=opts.rewardsKind==="cfa"||isCfaRewardCoupon(c);
   const chevron=opts.rewardsKind==="chevron"||isChevronRewardCoupon(c);
+  const spaced=cfa||chevron;
   const chunks=[rewardsCouponTitle(c,fallback,opts)];
   const ec=c.extracare_number||c.extracare||"";
   const phone=c.phone||"";
@@ -1525,7 +1561,19 @@ function formatCvsCouponPlain(c,fallback,opts={}){
   const loc=c.location_check||"";
   const exp=c.expiration||c.expiration_date||"";
   const barcode=c.barcode_url||"";
-  if(chevron){
+  const jid=c.job_id||"";
+  if(cfa){
+    if(c.store)chunks.push(`Store: ${c.store}`);
+    if(c.occasion)chunks.push(`Pickup: ${c.occasion}`);
+    if(c.customer_name)chunks.push(`Pickup name: ${c.customer_name}`);
+    if(phone)chunks.push(`Phone: ${phone}`);
+    if(c.loyalty_id)chunks.push(`Loyalty #: ${c.loyalty_id}`);
+    if(email)chunks.push(`Email: ${email}`);
+    if(pass)chunks.push(`Password: ${pass}`);
+    if(reward)chunks.push(`Item: ${reward}`);
+    if(exp)chunks.push(`Reward expires: ${exp}`);
+    if(jid)chunks.push(`Scan QR: ${location.origin}/api/cfa/orders/${jid}/qrcode.png`);
+  }else if(chevron){
     if(phone)chunks.push(`Phone: ${phone}`);
     if(email)chunks.push(`Email: ${email}`);
     if(pass)chunks.push(`Password: ${pass}`);
@@ -1538,17 +1586,20 @@ function formatCvsCouponPlain(c,fallback,opts={}){
     if(exp)chunks.push(`Expires: ${exp}`);
     if(barcode)chunks.push(`Barcode: ${barcode}`);
   }
-  return joinRewardCopySections(chunks,chevron);
+  return joinRewardCopySections(chunks,spaced);
 }
 function formatAllCvsCouponsPlain(coupons,fallback,opts={}){
   return (coupons||[]).map(c=>formatCvsCouponPlain(c,fallback,opts)).join("\n\n");
 }
 function cvsCopyAllBar(count,opts={}){
   if(!count)return "";
+  const cfa=opts.rewardsKind==="cfa";
   const chevron=opts.rewardsKind==="chevron";
-  const unit=chevron?"account":"coupon";
+  const unit=cfa?"order":chevron?"account":"coupon";
   const n=count===1?`1 ${unit}`:`all ${count}`;
-  const hint=chevron
+  const hint=cfa
+    ?"Pickup name, loyalty #, login, and QR link — spaced for easy sharing"
+    :chevron
     ?"Each section on its own block — easy to read when pasted into Notes or chat"
     :"ExtraCare #, phone, expiry, and barcode link — blank line between coupons";
   return `<div class="cvs-copyall-bar">
@@ -1561,10 +1612,11 @@ function bindCvsCopyAll(container,coupons,fallback,opts={}){
   if(!btn||!coupons?.length)return;
   btn.onclick=()=>{
     const text=formatAllCvsCouponsPlain(coupons,fallback,opts);
+    const cfa=opts.rewardsKind==="cfa";
     const chevron=opts.rewardsKind==="chevron";
     void copyText(text,coupons.length>1
-      ?`Copied ${coupons.length} ${chevron?"accounts":"coupons"}`
-      :`Copied ${chevron?"account":"coupon"}`);
+      ?`Copied ${coupons.length} ${cfa?"orders":chevron?"accounts":"coupons"}`
+      :`Copied ${cfa?"order":chevron?"account":"coupon"}`);
   };
 }
 function cvsCouponsBlock(coupons,fallback,opts={}){
@@ -1576,6 +1628,7 @@ function bindCvsCouponActions(container,coupons,fallback,opts={}){
   bindCvsCopyAll(container,coupons,fallback,opts);
 }
 function rewardsCouponOptsForOrder(o){
+  if(isCfaRewardsOrder(o))return {rewardsKind:"cfa"};
   if(isChevronRewardsOrder(o))return {rewardsKind:"chevron"};
   if(o&&(o.brand==="chevron"||String(o.brand_name||"").toLowerCase().includes("chevron")))
     return {rewardsKind:"chevron"};
@@ -1596,9 +1649,12 @@ function cvsDetailRow(label,value,rowOpts={}){
 function cvsCouponsHtml(coupons,defaultTitle,opts={}){
   if(!Array.isArray(coupons)||!coupons.length)return "";
   const chevron=opts.rewardsKind==="chevron";
-  return `<div class="cvs-codes${chevron?" cvs-codes--account":""}">${coupons.map(c=>{
+  const cfa=opts.rewardsKind==="cfa";
+  return `<div class="cvs-codes${chevron||cfa?" cvs-codes--account":""}">${coupons.map(c=>{
     const cardOpts={...opts};
+    if(!cardOpts.rewardsKind&&isCfaRewardCoupon(c))cardOpts.rewardsKind="cfa";
     if(!cardOpts.rewardsKind&&isChevronRewardCoupon(c))cardOpts.rewardsKind="chevron";
+    const isCfa=cardOpts.rewardsKind==="cfa"||isCfaRewardCoupon(c);
     const isAcct=cardOpts.rewardsKind==="chevron"||isChevronRewardCoupon(c);
     const title=rewardsCouponTitle(c,defaultTitle,cardOpts);
     const ec=c.extracare_number||c.extracare||"";
@@ -1609,7 +1665,23 @@ function cvsCouponsHtml(coupons,defaultTitle,opts={}){
     const pass=c.password||"";
     const reward=c.reward||"";
     const loc=c.location_check||"";
-  const body=isAcct
+    const jid=c.job_id||"";
+    const qrUrl=jid?`/api/cfa/orders/${encodeURIComponent(jid)}/qrcode.png`:"";
+    const body=isCfa
+      ?`${cvsDetailRow("Store",c.store)}
+      ${cvsDetailRow("Pickup",c.occasion)}
+      ${cvsDetailRow("Pickup name",c.customer_name)}
+      ${cvsDetailRow("Phone",phone)}
+      ${cvsDetailRow("Loyalty #",c.loyalty_id)}
+      ${cvsDetailRow("Email",email)}
+      ${cvsDetailRow("Password",pass)}
+      ${cvsDetailRow("Item",reward,{block:true})}
+      ${cvsDetailRow("Reward expires",exp)}
+      ${qrUrl?`<p class="cvs-bar-label">Scan at restaurant</p>
+        <a class="cvs-bar-link" href="${esc(qrUrl)}" target="_blank" rel="noopener noreferrer">
+          <img class="cvs-barcode-img cfa-qr-img" src="${esc(qrUrl)}" alt="Chick-fil-A scan code" loading="lazy">
+        </a>`:""}`
+      :isAcct
       ?`${cvsDetailRow("Phone",phone)}
       ${cvsDetailRow("Email",email)}
       ${cvsDetailRow("Password",pass)}
@@ -1624,7 +1696,7 @@ function cvsCouponsHtml(coupons,defaultTitle,opts={}){
           <img class="cvs-barcode-img" src="${esc(barcode)}" alt="CVS ExtraCare barcode" loading="lazy">
         </a>
         <a class="cvs-bar-url" href="${esc(barcode)}" target="_blank" rel="noopener noreferrer">${esc(barcode)}</a>`:""}`;
-    return `<article class="cvs-deliverable${isAcct?" cvs-deliverable--account":""}">
+    return `<article class="cvs-deliverable${isAcct||isCfa?" cvs-deliverable--account":""}">
       <h4 class="cvs-deliverable-title">${esc(title)}</h4>
       <div class="cvs-deliverable-fields">${body}</div>
     </article>`;
@@ -1646,12 +1718,17 @@ function isCvsSoldOut(o){
   return false;
 }
 function rewardsSheetShell(kind,bodyHtml){
+  const cfa=kind==="cfa";
   const chevron=kind==="chevron";
-  const title=chevron?"Chevron & Texaco Rewards":"CVS ExtraCare coupons";
-  const lede=chevron
+  const title=cfa?"Chick-fil-A Rewards":chevron?"Chevron & Texaco Rewards":"CVS ExtraCare coupons";
+  const lede=cfa
+    ?"Pick a nearby restaurant and today’s reward item. After checkout you get pickup details and a scan code — reopen anytime under <strong>Track order</strong>."
+    :chevron
     ?"Ready-to-use Rewards logins delivered in seconds after checkout. Copy them here or reopen anytime under <strong>Track order</strong>."
     :"Digital ExtraCare coupons delivered instantly after checkout. Open again anytime under <strong>Track order</strong>.";
-  const icon=chevron
+  const icon=cfa
+    ?`<img src="https://www.google.com/s2/favicons?domain=chick-fil-a.com&sz=128" width="36" height="36" alt="">`
+    :chevron
     ?`<img src="https://www.google.com/s2/favicons?domain=chevron.com&sz=128" width="36" height="36" alt="">`
     :`<img src="https://www.google.com/s2/favicons?domain=cvs.com&sz=128" width="36" height="36" alt="">`;
   return `<header class="rewards-sheet-head rewards-sheet-head--${esc(kind)}">
@@ -1707,7 +1784,10 @@ function rewardsFeaturedCardHtml(o,ix,kind){
 }
 function bindRewardsSheet(kind){
   const sh=$("#sheet");
-  sh?.classList.add("sheet-rewards",kind==="chevron"?"sheet-rewards-chevron":"sheet-rewards-cvs");
+  sh?.classList.add("sheet-rewards",kind==="chevron"?"sheet-rewards-chevron":kind==="cfa"?"sheet-rewards-cfa":"sheet-rewards-cvs");
+}
+function rewardsSheetClass(kind){
+  return kind==="chevron"?"sheet-rewards-chevron":kind==="cfa"?"sheet-rewards-cfa":"sheet-rewards-cvs";
 }
 function rewardsOfferRowFromBtn(btn){
   return btn.closest(".rewards-coupon-card,.rewards-featured,.cvs-offer");
@@ -1803,14 +1883,24 @@ function bindCvsReloadPending(d,root){
 }
 function renderCvsCodesOnlySheet(d,opts={}){
   const coupons=d.coupons||[];
-  const chevron=opts.rewardsKind==="chevron";
+  const kind=opts.rewardsKind||"cvs";
+  const chevron=kind==="chevron";
+  const cfa=kind==="cfa";
+  const headTitle=cfa?"Your Chick-fil-A order":chevron?"Your Rewards account":"Your CVS coupons";
+  const chargedNote=cfa
+    ?"head to the restaurant with the pickup name and scan code below"
+    :chevron
+    ?"sign in to Chevron or Texaco Rewards with the details below"
+    :"use before expiry at CVS";
+  const anotherLbl=cfa?"Order another item":chevron?"Buy another account":"Buy more coupons";
+  const anotherFn=()=>(cfa?openCfaRewards():chevron?openChevronRewards():openCvsCoupons());
   if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
   let body;
   if(!coupons.length){
     const pendingMsg=opts.error
       ?`<p class="payhint warn cvs-pending-msg">${esc(opts.error)}</p>`
-      :`<p class="payhint good cvs-pending-msg">Paid · coupons are loading…</p>`;
-    body=`${rewardsDeliveryHead(chevron?"chevron":"cvs",chevron?"Your Rewards account":"Your CVS coupons")}
+      :`<p class="payhint good cvs-pending-msg">Paid · details are loading…</p>`;
+    body=`${rewardsDeliveryHead(kind,headTitle)}
       <div class="cvs-codes-sheet rewards-delivery-body">
         ${pendingMsg}
         <p class="payhint" style="font-size:12px;margin:0 0 10px">Order <code>${esc(d.order_id||"")}</code></p>
@@ -1820,26 +1910,26 @@ function renderCvsCodesOnlySheet(d,opts={}){
         </div>
       </div>`;
   }else{
-    body=`${rewardsDeliveryHead(chevron?"chevron":"cvs",chevron?"Your Rewards account":"Your CVS coupons")}
+    body=`${rewardsDeliveryHead(kind,headTitle)}
       <div class="cvs-codes-sheet rewards-delivery-body">
-        <p class="payhint good" style="margin:0 0 8px">Charged ${money(d.total)} · ${chevron?"sign in to Chevron or Texaco Rewards with the details below":"use before expiry at CVS"}</p>
+        <p class="payhint good" style="margin:0 0 8px">Charged ${money(d.total)} · ${chargedNote}</p>
         <p class="payhint" style="margin:0 0 12px;font-size:12px">Saved under <strong>Track order</strong> · <code>${esc(d.order_id||"")}</code></p>
-        ${cvsCouponsBlock(coupons,chevron?"Chevron & Texaco Rewards account":undefined,{rewardsKind:chevron?"chevron":undefined})}
+        ${cvsCouponsBlock(coupons,cfa?d.cvs_label:chevron?"Chevron & Texaco Rewards account":undefined,{rewardsKind:kind})}
         <div class="btnrow" style="margin-top:14px">
           <button type="button" class="btn" id="cvsdone">Done</button>
-          <button type="button" class="btn ghost" id="cvsanother">${chevron?"Buy another account":"Buy more coupons"}</button>
+          <button type="button" class="btn ghost" id="cvsanother">${anotherLbl}</button>
         </div>
       </div>`;
   }
   sheet(body,()=>{
     const root=$("#sheet");
-    root?.classList.add("sheet-cvs","sheet-cvs-codes","sheet-rewards",chevron?"sheet-rewards-chevron":"sheet-rewards-cvs");
-    const copts={rewardsKind:chevron?"chevron":undefined};
-  const cfb=chevron?"Chevron & Texaco Rewards account":undefined;
+    root?.classList.add("sheet-cvs","sheet-cvs-codes","sheet-rewards",rewardsSheetClass(kind));
+    const copts={rewardsKind:kind};
+    const cfb=cfa?(coupons[0]?.reward||"Chick-fil-A"):chevron?"Chevron & Texaco Rewards account":undefined;
     if(coupons.length)bindCvsCouponActions(root,coupons,cfb,copts);
     else bindCvsReloadPending(d,root);
     root?.querySelector("#cvsdone")?.addEventListener("click",closeSheet);
-    root?.querySelector("#cvsanother")?.addEventListener("click",()=>(chevron?openChevronRewards():openCvsCoupons()));
+    root?.querySelector("#cvsanother")?.addEventListener("click",anotherFn);
   });
 }
 function showCvsDeliveryResult(d){
@@ -1920,6 +2010,120 @@ function purchaseChevronOffer(offerValue,qty){
       $("#chevronretryoffers")?.addEventListener("click",()=>{
         fetch("/api/chevron/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderChevronOffers(dd)).catch(()=>{});
       });
+      toast(e.message,1);
+    });
+}
+function cfaMenuCardHtml(o,ix){
+  const label=o.label||o.reward||"Reward item";
+  const price=o.price!=null?o.price:o.price_usd;
+  const day=o.daypart?String(o.daypart).charAt(0).toUpperCase()+String(o.daypart).slice(1):"";
+  const exp=o.expires_on?`Through ${o.expires_on}`:"";
+  return `<article class="rewards-coupon-card rewards-coupon-card--cfa" data-i="${ix}">
+    <div class="rewards-coupon-top">
+      <span class="rewards-coupon-face rewards-coupon-face--text">${esc(day||"Today")}</span>
+      <span class="rewards-stock-pill">${esc(exp||"Menu reward")}</span>
+    </div>
+    <h4 class="rewards-coupon-title">${esc(label)}</h4>
+    <p class="rewards-coupon-meta">${o.retail_price!=null?`Menu ${money(o.retail_price)}`:""}${o.credits?` · ${o.credits} credits wholesale`:""}</p>
+    <div class="rewards-coupon-foot">
+      <span class="rewards-coupon-price">${money(price)}</span>
+      <button type="button" class="btn rewards-buy-btn" data-cfa-buy="${esc(String(o.reward_name||o.offer||""))}">Order</button>
+    </div>
+  </article>`;
+}
+function renderCfaRewards(data,storeState={}){
+  const box=$("#cfabox");
+  if(!box)return;
+  const offers=Array.isArray(data?.offers)?data.offers:[];
+  const zip=storeState.zip||S.zip||"";
+  const stores=storeState.stores||[];
+  const balNote=rewardsBalanceBar("cfasignin");
+  const storeOpts=stores.length
+    ?stores.map(s=>`<option value="${esc(s.id)}"${storeState.selected===s.id?" selected":""}>${esc(s.name||s.id)} — ${esc(s.distance!=null?`${s.distance} mi`:"")}</option>`).join("")
+    :`<option value="">Find stores with your ZIP first</option>`;
+  const lunch=offers.filter(o=>o.daypart==="lunch"||o.daypart==="any");
+  const breakfast=offers.filter(o=>o.daypart==="breakfast");
+  const grid=(list,baseIx)=>list.length?`<div class="rewards-coupon-grid">${list.map((o,i)=>cfaMenuCardHtml(o,baseIx+i)).join("")}</div>`:"";
+  box.innerHTML=`
+    ${balNote}
+    <div class="cfa-locator">
+      <label class="field"><span>ZIP code</span>
+        <div class="cfa-zip-row">
+          <input type="text" id="cfazip" maxlength="5" inputmode="numeric" placeholder="92618" value="${esc(zip)}">
+          <button type="button" class="btn ghost" id="cfafindstores">Find restaurants</button>
+        </div>
+      </label>
+      <label class="field"><span>Restaurant</span>
+        <select id="cfastoresel">${storeOpts}</select>
+      </label>
+      <div class="cfa-fulfill">
+        <span class="cfa-fulfill-label">Pickup</span>
+        <label><input type="radio" name="cfafulfill" value="1" checked> Carry-out</label>
+        <label><input type="radio" name="cfafulfill" value="2"> Drive-thru</label>
+      </div>
+      <div class="cfa-name-row">
+        <label class="field"><span>First name</span><input id="cfafirst" value="Alex" maxlength="40"></label>
+        <label class="field"><span>Last name</span><input id="cfalast" value="Reed" maxlength="40"></label>
+      </div>
+    </div>
+    ${breakfast.length?`<p class="rewards-section-label">Breakfast</p>${grid(breakfast,0)}`:""}
+    ${lunch.length?`<p class="rewards-section-label">${breakfast.length?"Lunch":"Today's menu"}</p>${grid(lunch,breakfast.length)}`:""}
+    ${!offers.length?`<p class="empty">No Chick-fil-A reward items are listed today. Try again later.</p>`:""}
+    <div id="cfaresult" class="cvs-result hidden"></div>`;
+  $("#cfasignin")?.addEventListener("click",()=>{closeSheet();openAuth("login");});
+  $("#cfafindstores")?.addEventListener("click",()=>{
+    const z=$("#cfazip")?.value?.trim()||"";
+  fetch(`/api/cfa/stores?zip=${encodeURIComponent(z)}`,{credentials:"same-origin"})
+      .then(r=>r.json().then(d=>({ok:r.ok,d})))
+      .then(({ok,d})=>{
+        if(!ok)throw new Error(d.error||"Could not find stores");
+        renderCfaRewards(data,{zip:z,stores:d.stores||[],selected:d.stores?.[0]?.id||""});
+        toast(d.stores?.length?`${d.stores.length} restaurant(s)`:"No stores found",d.stores?.length?0:1);
+      })
+      .catch(e=>toast(e.message,1));
+  });
+  box.querySelectorAll("[data-cfa-buy]").forEach(btn=>{
+    btn.onclick=()=>purchaseCfaOrder(btn.dataset.cfaBuy||"");
+  });
+}
+function openCfaRewards(){
+  sheet(rewardsSheetShell("cfa",`<div id="cfabox"><p class="rewards-loading">Loading menu…</p></div>`),
+  ()=>bindRewardsSheet("cfa"));
+  const boot=()=>fetch("/api/cfa/rewards",{credentials:"same-origin"})
+    .then(r=>r.json().then(d=>({ok:r.ok,d})))
+    .then(({ok,d})=>{if(!ok)throw new Error(d.error||"Could not load menu");return d;});
+  const zip=S.zip||"";
+  if(/^\d{5}$/.test(zip)){
+    Promise.all([
+      boot(),
+      fetch(`/api/cfa/stores?zip=${encodeURIComponent(zip)}`,{credentials:"same-origin"}).then(r=>r.json()).catch(()=>({})),
+    ]).then(([menu,st])=>renderCfaRewards(menu,{zip,stores:st.stores||[],selected:st.stores?.[0]?.id||""}))
+      .catch(e=>{const box=$("#cfabox");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
+  }else boot().then(menu=>renderCfaRewards(menu)).catch(e=>{const box=$("#cfabox");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
+}
+function purchaseCfaOrder(rewardName){
+  if(!S.user){toast("Sign in to order",1);closeSheet();openAuth("login");return;}
+  const store=$("#cfastoresel")?.value?.trim();
+  if(!store){toast("Pick a restaurant (find stores by ZIP)",1);return;}
+  const fulfillment=Number(document.querySelector('input[name="cfafulfill"]:checked')?.value)||1;
+  const first_name=$("#cfafirst")?.value?.trim()||"Alex";
+  const last_name=$("#cfalast")?.value?.trim()||"Reed";
+  const box=$("#cfabox");
+  if(box)box.innerHTML=`<p class="rewards-loading">Placing your order… this can take up to 2 minutes.</p>`;
+  fetch("/api/cfa/purchase",{
+    method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({reward_name:rewardName,location_number:store,fulfillment_method:fulfillment,first_name,last_name}),
+  }).then(r=>r.json().then(d=>({ok:r.ok,d})))
+    .then(({ok,d})=>{
+      if(!ok)throw new Error(d.error||"Order failed");
+      const coupons=(d.coupons||[]).map(c=>({...c,job_id:c.job_id||d.order_id}));
+      renderCvsCodesOnlySheet({...d,coupons,total:d.total,cvs_label:coupons[0]?.reward},{rewardsKind:"cfa"});
+      toast("Order ready");
+    })
+    .catch(e=>{
+      if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>
+        <button type="button" class="btn ghost" id="cfaretry" style="margin-top:10px">Back to menu</button>`;
+      $("#cfaretry")?.addEventListener("click",openCfaRewards);
       toast(e.message,1);
     });
 }

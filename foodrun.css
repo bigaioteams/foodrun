@@ -188,6 +188,20 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
 .chevron-promo { margin-top: 10px; border-color: rgba(0, 102, 204, 0.35); background: linear-gradient(135deg, rgba(0, 102, 204, 0.08), rgba(0, 60, 120, 0.04)); }
 .chevron-promo:hover { border-color: rgba(0, 102, 204, 0.55); }
 .chevron-promo .cvs-promo-text strong { color: #4dabf7; }
+.cfa-promo { margin-top: 10px; border-color: rgba(221, 36, 36, 0.35); background: linear-gradient(135deg, rgba(221, 36, 36, 0.1), rgba(80, 0, 0, 0.04)); }
+.cfa-promo:hover { border-color: rgba(221, 36, 36, 0.55); }
+.cfa-promo .cvs-promo-text strong { color: #ff8787; }
+.sheet-rewards-cfa .cvs-deliverable { border-color: rgba(221, 36, 36, 0.32); background: linear-gradient(155deg, rgba(221, 36, 36, 0.1), rgba(0, 0, 0, 0.14)); }
+.sheet-rewards-cfa .cvs-deliverable--account .cvs-deliverable-title { border-bottom-color: rgba(221, 36, 36, 0.25); }
+.rewards-sheet-head--cfa .rewards-sheet-copy h3 { color: #ffb3b3; }
+.cfa-locator { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.cfa-zip-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.cfa-zip-row input { flex: 1; min-width: 6rem; }
+.cfa-fulfill { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; font-size: 13px; }
+.cfa-fulfill-label { font-weight: 600; color: var(--muted); margin-right: 4px; }
+.cfa-name-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rewards-coupon-face--text { font-size: 13px; font-weight: 700; padding: 4px 8px; }
+.cfa-qr-img { max-width: 220px; }
 .sheet.sheet-rewards {
   width: min(440px, 100%);
   padding: 20px 20px 22px;
