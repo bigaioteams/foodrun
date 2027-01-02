@@ -24,6 +24,7 @@ import {
 import {
   cfaDeliverableFromReceipt,
   cfaRewardKey,
+  cfaMenuRetailUsd,
   customerPriceForCfaReward,
   mapCfaRewardsForStore,
   mergeCfaConfig,
@@ -2483,7 +2484,8 @@ app.get("/api/admin/cfa/offers", async (req, res) => {
     byOffer[key] = {
       cost: cfaWholesaleUsd(d, creditUsd),
       credits: Number(d.credits) || null,
-      retail_price: d.retail_price ?? null,
+      woolix_retail: d.retail_price ?? null,
+      menu_retail: cfaMenuRetailUsd(d) || null,
       customerPrice: customerPriceForCfaReward(d, cfaCfg, creditUsd),
       label: d.reward || key,
       expires_on: d.expires_on || null,

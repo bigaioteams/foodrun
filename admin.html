@@ -194,7 +194,8 @@
         Daily menu rewards — wholesale is usage credits × your credit rate. Set markup % and optional fixed $ per item key from Woolix.
       </p>
       <div class="field"><label>Markup % on Woolix cost</label>
-        <input type="number" id="cfamarkup" min="0" max="500" step="1" placeholder="400"></div>
+        <input type="number" id="cfamarkup" min="0" max="500" step="1" placeholder="0"></div>
+      <p style="font-size:12px;color:var(--dim);margin:-4px 0 10px">Applied to <strong>menu retail</strong> (not Woolix credit cost). 0 = charge menu price.</p>
       <p id="cfapricemeta" style="font-size:12px;color:var(--dim);margin:0 0 8px;line-height:1.45"></p>
       <p id="cfacosterr" class="hidden" style="font-size:12px;color:var(--warn);margin:0 0 10px"></p>
       <div id="cfapricegrid" class="admin-cvs-denom-grid"></div>
@@ -1241,13 +1242,19 @@ let cfaAdminCosts={};
 function cfaRetailPreview(key,prices,markup){
   const fixed=prices&&prices[key]!=null?Number(prices[key]):null;
   if(Number.isFinite(fixed)&&fixed>=0)return fixed;
-  const cost=Number(cfaAdminCosts[key]?.cost);
+  const row=cfaAdminCosts[key];
+  const menu=Number(row?.menu_retail);
+  if(Number.isFinite(menu)&&menu>0){
+    const pct=Number(markup);
+    return Math.round(menu*(1+(Number.isFinite(pct)?pct:0)/100)*100)/100;
+  }
+  const cost=Number(row?.cost);
   if(!Number.isFinite(cost)||cost<=0)return null;
   const pct=Number(markup);
   return Math.round(cost*(1+(Number.isFinite(pct)?pct:0)/100)*100)/100;
 }
 function renderCfaPriceInputs(prices){
-  const markup=Number($("#cfamarkup")?.value??400);
+  const markup=Number($("#cfamarkup")?.value??0);
   const meta=$("#cfapricemeta");
   const keys=Object.keys(cfaAdminCosts).sort();
   if(meta)meta.textContent=keys.length?`${keys.length} item(s) on today’s menu — fixed $ overrides markup per row.`:"Refresh menu costs to load today’s catalog.";
@@ -1385,7 +1392,7 @@ async function boot(){
     renderChevronPriceInputs(chevron.prices||{});
     void loadChevronAdminCosts({silent:true});
     const cfa=cfg.cfa||{};
-    $("#cfamarkup").value=cfa.markupPercent??400;
+    $("#cfamarkup").value=cfa.markupPercent??0;
     renderCfaPriceInputs(cfa.prices||{});
     void loadCfaAdminCosts({silent:true});
     const p=cfg.payments||{};

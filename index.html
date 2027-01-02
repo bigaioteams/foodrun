@@ -2109,7 +2109,7 @@ function cfaMenuCardHtml(o,ix){
       <span class="cfa-menu-exp">${esc(exp)}</span>
     </div>
     <h4 class="cfa-menu-title">${esc(label)}</h4>
-    <p class="cfa-menu-retail">${o.retail_price!=null?`≈ ${money(o.retail_price)} menu value`:""}</p>
+    <p class="cfa-menu-retail">${(o.menu_retail??o.retail_price)!=null?`${money(o.menu_retail??o.retail_price)} menu`:""}</p>
     <div class="cfa-menu-foot">
       <span class="cfa-menu-price">${money(price)}</span>
       <button type="button" class="btn ${inCart?"ghost":"rewards-buy-btn"} cfa-add-btn" data-cfa-add="${esc(key)}"
