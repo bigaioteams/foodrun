@@ -932,6 +932,12 @@ h2 { font-size: 1.5rem; margin: 4px 0 8px; letter-spacing: -0.03em; font-weight:
 .grp { margin: 16px 0; }
 .grp .gname { font-weight: 700; font-size: 13px; margin-bottom: 8px; }
 .grp .gname small { color: var(--muted); font-weight: 500; }
+.grp-containers .container-kicker { font-size: 12px; font-weight: 700; color: var(--muted); margin: 12px 0 4px; }
+.grp-containers .container-block { margin: 0 0 14px 8px; padding-left: 10px; border-left: 2px solid var(--line); }
+.grp-containers .container-block .grp:first-child { margin-top: 4px; }
+.grp .subgrp { margin: 6px 0 10px 12px; padding-left: 10px; border-left: 2px solid var(--line); }
+.grp .subgrp[hidden] { display: none; }
+.container-block.hidden { display: none; }
 .opt {
   display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line);
   border-radius: 12px; margin-bottom: 8px; background: var(--bg-soft); font-size: 13px; font-weight: 600; cursor: pointer;

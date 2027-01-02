@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>AioGrub — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=aiogrub6">
+<link rel="stylesheet" href="foodrun.css?v=aiogrub7">
 </head>
 <body>
 
@@ -890,6 +890,35 @@ const store = {
 /* ============ helpers ============ */
 let toastT;
 function toast(msg,err){const t=$("#toast");t.textContent=msg;t.className=err?"err":"";clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add("hidden"),err?5000:2600);}
+function responseJsonPair(r){
+  return r.text().then(text=>{
+    const trimmed=(text||"").trim();
+    const likelyJson=/^\s*[{[]/.test(trimmed);
+    if(!likelyJson){
+      if(/<!DOCTYPE|<html/i.test(trimmed))
+        throw new Error("The connection timed out or the server returned an error page. If you were charged, open Track order — your pickup codes may still be loading.");
+      throw new Error(trimmed.slice(0,140)||`HTTP ${r.status}`);
+    }
+    let d;try{d=JSON.parse(text);}catch{throw new Error("Could not read the server response.");}
+    return {ok:r.ok,d};
+  });
+}
+function pollRewardsOrderUntilReady(orderId,meta,opts={}){
+  const maxMs=opts.maxMs??180000;
+  const intervalMs=opts.intervalMs??3500;
+  const started=Date.now();
+  const tick=()=>fetchOrderStatus(orderId).then(st=>{
+    const status=String(st.status||st.order?.status||"").toLowerCase();
+    if(status==="failed")throw new Error(st.order?.error||st.error||"Order failed — your balance was refunded if we could not place it.");
+    const list=st.cvs_coupons||[];
+    if(list.length&&(status==="confirmed"||status==="placed"||st.receipt_ready))
+      return {...meta,order_id:orderId,coupons:list,cvs_label:st.order?.cvs_label||meta.cvs_label};
+    if(Date.now()-started>maxMs)
+      throw new Error("Still processing — open Track order and refresh your order in a minute.");
+    return new Promise(res=>setTimeout(()=>res(tick()),intervalMs));
+  });
+  return tick();
+}
 function api(path,opts={}){
   const h={"Accept":"application/json"};
   if(store.key)h.Authorization="Bearer "+store.key;
@@ -1801,14 +1830,21 @@ function rewardsCheckoutWithBalance(url,body,box,rewardsKind,retryFn,onSuccess){
   if(!S.user){toast("Sign in to use balance",1);closeSheet();openAuth("login");return;}
   if(box)box.innerHTML=`<p class="rewards-loading">Processing… this may take up to 2 minutes.</p>`;
   fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
-    .then(r=>r.json().then(d=>({ok:r.ok,d})))
+    .then(r=>responseJsonPair(r))
     .then(({ok,d})=>{
       if(!ok)throw new Error(d.error||"Purchase failed");
       if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
-      if(onSuccess)onSuccess();
-      const coupons=(d.coupons||[]).map(c=>({...c,job_id:c.job_id||d.order_id}));
-      renderCvsCodesOnlySheet({...d,coupons,total:d.total,cvs_label:coupons[0]?.reward||d.cvs_label},{rewardsKind});
-      toast("Ready");
+      const finish=(payload)=>{
+        if(onSuccess)onSuccess();
+        const coupons=(payload.coupons||[]).map(c=>({...c,job_id:c.job_id||payload.order_id}));
+        renderCvsCodesOnlySheet({...payload,coupons,total:payload.total,cvs_label:coupons[0]?.reward||payload.cvs_label},{rewardsKind});
+        toast(coupons.length?"Ready":"Paid · loading details…");
+      };
+      if(d.poll||String(d.status||"").toLowerCase()==="processing"){
+        if(box)box.innerHTML=`<p class="rewards-loading">Placing your order…</p>`;
+        return pollRewardsOrderUntilReady(d.order_id,d,{maxMs:rewardsKind==="cfa"?240000:180000}).then(finish);
+      }
+      finish(d);
     })
     .catch(e=>{
       if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>
@@ -2495,22 +2531,70 @@ function addToCart(btn){
 }
 const MOD_GROUP_REF={};
 let modGroupSeq=0;
+function optionSubGroups(o){
+  const sub=o?.sub_groups||o?.subgroups;
+  return Array.isArray(sub)?sub:[];
+}
+function groupIsNestedContainerGroup(g){
+  const opts=g?.options||g?.choices||[];
+  return opts.length>0&&opts.every(o=>optionSubGroups(o).length>0);
+}
+function groupMaxSelectable(g){
+  const opts=g?.options||g?.choices||[];
+  if(groupIsNestedContainerGroup(g)){
+    const m=Number(g.max_selectable??g.max_choice_qty);
+    if(Number.isFinite(m)&&m>0)return m;
+    return Math.max(opts.length,16);
+  }
+  return Math.max(1,Number(g.max_selectable||g.max_choice_qty||1));
+}
+function parentChoiceKey(o){
+  const cid=optionChoiceId(o);
+  if(cid!=null)return String(cid);
+  return optionStringId(o)||"";
+}
+function modifierOptionDefaultChecked(o){
+  return !!o?.is_default;
+}
 function renderModifierGroupsHtml(groups,parentOptionId="",nameKey="modg"){
   let html="";
   groups.forEach((g,gi)=>{
     const opts=g.options||g.choices||[];
-    const maxN=Number(g.max_selectable||g.max_choice_qty||1);
+    const maxN=groupMaxSelectable(g);
     const gid=modGroupSeq++;
     MOD_GROUP_REF[gid]=g;
-    html+=`<div class="grp"><div class="gname">${esc(g.description||g.name||("Options"))} ${g.mandatory?"<small>required</small>":`<small>up to ${maxN}</small>`}</div>`;
+    if(groupIsNestedContainerGroup(g)){
+      const cap=maxN<opts.length?`<small>pick up to ${maxN}</small>`:"";
+      html+=`<div class="grp grp-containers" data-max-containers="${maxN}"><div class="gname">${esc(g.description||g.name||"Options")} ${g.mandatory?"<small>required</small>":cap}</div>`;
+      opts.forEach((o,oi)=>{
+        const sub=optionSubGroups(o);
+        const parentKey=parentChoiceKey(o);
+        const pinned=!!o.is_default;
+        const blkId=`modcontblk-${gid}-${oi}`;
+        if(!pinned){
+          html+=`<label class="opt opt-container"><input type="checkbox" name="${nameKey}c${gid}" id="modcont-${gid}-${oi}" data-container-for="${gid}-${oi}" data-parent-choice="${esc(parentKey)}">
+            <span>${esc(o.label||o.name||parentKey)}</span></label>`;
+        }else if(o.label||o.name){
+          html+=`<p class="container-kicker">${esc(o.label||o.name)}</p>`;
+        }
+        html+=`<div class="container-block${pinned?"":" hidden"}" id="${blkId}" data-parent-choice="${esc(parentKey)}" data-container-for="${gid}-${oi}">`;
+        html+=renderModifierGroupsHtml(sub,parentKey,nameKey+gid+"-"+oi+"-");
+        html+="</div>";
+      });
+      html+="</div>";
+      return;
+    }
+    html+=`<div class="grp"><div class="gname">${esc(g.description||g.name||("Options"))} ${g.mandatory?"<small>required</small>":maxN===1?"":`<small>up to ${maxN}</small>`}</div>`;
     opts.forEach((o,oi)=>{
       const id=optionStringId(o)||(optionChoiceId(o)!=null?String(optionChoiceId(o)):"");
       const inpId=`modinp-${gid}-${oi}`;
-      html+=`<label class="opt"><input type="${maxN===1?"radio":"checkbox"}" name="${nameKey}${gid}" id="${inpId}" data-gid="${gid}" data-oid="${oi}" data-parent-opt="${esc(parentOptionId)}">
+      const sub=optionSubGroups(o);
+      const checked=modifierOptionDefaultChecked(o)?" checked":"";
+      html+=`<label class="opt"><input type="${maxN===1?"radio":"checkbox"}" name="${nameKey}${gid}" id="${inpId}" data-gid="${gid}" data-oid="${oi}" data-parent-opt="${esc(parentOptionId)}"${checked}>
         <span>${esc(o.label||o.name||id)}${optionUnitPrice(o)>0?` <small>(${money(optionUnitPrice(o))})</small>`:""}</span></label>`;
-      const sub=o.sub_groups||o.subgroups;
-      if(Array.isArray(sub)&&sub.length){
-        html+=`<div class="subgrp" data-subfor="${inpId}" hidden>${renderModifierGroupsHtml(sub,optionStringId(o)||"",nameKey+gid+"s")}</div>`;
+      if(sub.length){
+        const open=sub.some(x=>(x.options||x.choices||[]).some(modifierOptionDefaultChecked))||modifierOptionDefaultChecked(o);
+        html+=`<div class="subgrp" data-subfor="${inpId}"${open?"":" hidden"}>${renderModifierGroupsHtml(sub,parentChoiceKey(o)||optionStringId(o)||"",nameKey+gid+"s")}</div>`;
       }
     });
     html+="</div>";
@@ -2530,10 +2614,39 @@ function bindModifierSubgroups(root){
     });
   });
 }
+function bindModifierContainerToggles(root){
+  root?.querySelectorAll(".grp-containers").forEach(grpEl=>{
+    const cap=Number(grpEl.dataset.maxContainers)||99;
+    grpEl.querySelectorAll(".opt-container input[type=checkbox]").forEach(inp=>{
+      inp.addEventListener("change",()=>{
+        const blk=root.querySelector("#modcontblk-"+inp.dataset.containerFor);
+        if(blk)blk.classList.toggle("hidden",!inp.checked);
+        const on=grpEl.querySelectorAll(".opt-container input:checked");
+        if(on.length>cap){
+          inp.checked=false;
+          if(blk)blk.classList.add("hidden");
+          toast(`Pick up to ${cap}`,1);
+        }
+      });
+    });
+  });
+}
+function includeNestedContainerParents(root,sel){
+  root.querySelectorAll(".container-block").forEach(blk=>{
+    if(blk.classList.contains("hidden"))return;
+    const parentChoice=blk.dataset.parentChoice;
+    if(!parentChoice)return;
+    if(!blk.querySelector(".opt input[data-gid]:checked"))return;
+    const pid=Number(parentChoice);
+    if(Number.isFinite(pid)&&Number.isSafeInteger(pid)&&!sel.choice_ids.includes(pid))
+      sel.choice_ids.push(pid);
+  });
+}
 function selectionFromModifierSheet(root){
   const sel={choice_ids:[],choices:[]},labels=[];
   root.querySelectorAll(".opt input[data-gid]:checked").forEach(inp=>{
     if(inp.closest(".subgrp[hidden]"))return;
+    if(inp.closest(".container-block.hidden"))return;
     const g=MOD_GROUP_REF[Number(inp.dataset.gid)];
     if(!g)return;
     const o=(g.options||g.choices||[])[Number(inp.dataset.oid)];
@@ -2541,6 +2654,7 @@ function selectionFromModifierSheet(root){
     labels.push(o.label||o.name||inp.dataset.oid);
     pushModifierSelection(sel,g,o,{parentOptionId:inp.dataset.parentOpt||""});
   });
+  includeNestedContainerParents(root,sel);
   return {sel,labels};
 }
 function applyModifiers(it,groups){
@@ -2551,7 +2665,9 @@ function applyModifiers(it,groups){
   html+=renderModifierGroupsHtml(groups);
   html+=`<button class="btn" id="modadd" style="width:100%">Add to cart</button>`;
   sheet(html,()=>{
-    bindModifierSubgroups($("#sheet"));
+    const sheetRoot=$("#sheet");
+    bindModifierSubgroups(sheetRoot);
+    bindModifierContainerToggles(sheetRoot);
     $("#modadd").onclick=()=>{
       const {sel,labels}=selectionFromModifierSheet($("#sheet"));
       const req=validateMandatoryModifiers(groups,sel);

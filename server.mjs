@@ -627,6 +627,7 @@ async function enrichCvsLoggedOrder(order) {
 
 async function enrichCfaLoggedOrder(order) {
   if (!order || order.brand !== "cfa") return order;
+  if (String(order.status || "").toLowerCase() === "processing") return order;
   if (order.cfa_receipt && order.cfa_receipt.email) return order;
   const oid = String(order.job_id || "").trim();
   if (!oid) return order;
@@ -1916,14 +1917,21 @@ app.post("/api/cfa/purchase", async (req, res) => {
       items.length > 1 ? `Chick-fil-A × ${items.length}` : `Chick-fil-A: ${quoted.lines?.[0]?.label || "reward"}`,
     );
     deducted = true;
-    const result = await fulfillRewardsCryptoPurchase(rewards_payload, {
-      ...rewardsFulfillDeps({}),
-      userId: user.id,
-      userEmail: user.email,
-    });
-    const row = result.rewards_order || {};
+    const batchId = randomUUID();
+    const summary =
+      items.length > 1
+        ? `Chick-fil-A × ${items.length}`
+        : `Chick-fil-A: ${quoted.lines?.[0]?.label || "reward"}`;
     upsertOrder(DATA_DIR, {
-      ...row,
+      id: randomUUID(),
+      logged_at: new Date().toISOString(),
+      job_id: batchId,
+      status: "processing",
+      brand: "cfa",
+      brand_name: "Chick-fil-A",
+      store_name: location_number,
+      items_summary: summary,
+      cvs_label: quoted.lines?.[0]?.label || "Chick-fil-A Rewards",
       payment_method: "balance",
       balance_charged: total,
       customer_total: moneyUsd(total),
@@ -1934,13 +1942,48 @@ app.post("/api/cfa/purchase", async (req, res) => {
     const fresh = publicUser(findUserById(DATA_DIR, user.id));
     res.json({
       ok: true,
-      status: result.status || "confirmed",
-      order_id: result.job_id,
-      job_ids: result.job_ids,
-      coupons: result.coupons,
+      status: "processing",
+      poll: true,
+      order_id: batchId,
+      coupons: [],
       total,
       balance: fresh?.balance ?? 0,
     });
+
+    void (async () => {
+      try {
+        const result = await fulfillRewardsCryptoPurchase(rewards_payload, {
+          ...rewardsFulfillDeps({}),
+          userId: user.id,
+          userEmail: user.email,
+        });
+        const row = result.rewards_order || {};
+        upsertOrder(DATA_DIR, {
+          ...row,
+          job_id: batchId,
+          job_ids: result.job_ids,
+          status: result.status || "confirmed",
+          payment_method: "balance",
+          balance_charged: total,
+          customer_total: moneyUsd(total),
+          user_id: user.id,
+          user_email: user.email,
+        });
+      } catch (e) {
+        console.error("CFA balance purchase failed", batchId, e.message);
+        try {
+          creditBalance(DATA_DIR, user.id, total, "Chick-fil-A order failed — refund");
+          syncUsersToStoreConfig();
+        } catch {
+          /* */
+        }
+        upsertOrder(DATA_DIR, {
+          job_id: batchId,
+          status: "failed",
+          error: customerFacingMessage(e.message, "Could not complete your order."),
+        });
+      }
+    })();
   } catch (e) {
     if (deducted) {
       try {
