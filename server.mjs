@@ -619,6 +619,64 @@ function findLoggedOrder(jobId) {
   return readOrders().find((o) => orderReferencesJobId(o, jid)) || null;
 }
 
+function findOrderForAdminPoll(jobId) {
+  const jid = String(jobId || "").trim();
+  if (!jid) return null;
+  return (
+    readOrders().find(
+      (o) =>
+        String(o.job_id) === jid ||
+        String(o.id) === jid ||
+        String(o.woolix_cvs_order_id || "") === jid,
+    ) ||
+    findLoggedOrder(jid) ||
+    null
+  );
+}
+
+function fulfillAdminRewardsShopPurchase(localId, runPurchase) {
+  void (async () => {
+    try {
+      const bought = await runPurchase();
+      const { order, woolixOrderId, coupons, st, woolixCost, creditsUsed, creditsRemaining, patch } =
+        bought;
+      upsertOrder(DATA_DIR, {
+        id: localId,
+        job_id: localId,
+        woolix_cvs_order_id: woolixOrderId,
+        logged_at: patch?.logged_at,
+        status: st === "partial" ? "queued" : "confirmed",
+        ...patch,
+        cvs_coupons: coupons,
+        customer_total: woolixCost > 0 ? moneyUsd(woolixCost) : patch?.customer_total ?? null,
+        woolix_cost_usd: woolixCost > 0 ? woolixCost : null,
+        api_subtotal: woolixCost > 0 ? moneyUsd(woolixCost) : null,
+        credits_used: creditsUsed,
+        credits_remaining: creditsRemaining,
+        error: "",
+        items_summary:
+          patch?.items_summary ||
+          order.label ||
+          patch?.cvs_label ||
+          `Rewards purchase`,
+      });
+      try {
+        await pollWoolixCreditsLive();
+      } catch {
+        /* */
+      }
+    } catch (e) {
+      console.error("admin shop purchase failed", localId, e.message);
+      upsertOrder(DATA_DIR, {
+        id: localId,
+        job_id: localId,
+        status: "failed",
+        error: e.message || "Purchase failed",
+      });
+    }
+  })();
+}
+
 /** Woolix CFA order id to stream for /qrcode.png (may differ from AioGrub batch job_id). */
 function cfaWoolixQrOrderId(order, requestedId) {
   const req = String(requestedId || "").trim();
@@ -2740,6 +2798,53 @@ app.get("/api/admin/shop", async (req, res) => {
   }
 });
 
+app.get("/api/admin/rewards-purchase/:jobId", async (req, res) => {
+  if (!adminOk(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const order = findOrderForAdminPoll(req.params.jobId);
+  if (!order) {
+    res.status(404).json({ error: "Order not found" });
+    return;
+  }
+  const st = String(order.status || "").toLowerCase();
+  if (st === "processing") {
+    res.json({ ok: true, status: "processing", poll: true, order_id: order.job_id });
+    return;
+  }
+  if (st === "failed") {
+    res.status(502).json({
+      ok: false,
+      status: "failed",
+      error: order.error || "Purchase failed",
+      order_id: order.job_id,
+    });
+    return;
+  }
+  let row = order;
+  if (isCvsLoggedOrder(order) && order.brand !== "cfa") {
+    try {
+      row = await enrichCvsLoggedOrder(order);
+    } catch {
+      /* */
+    }
+  }
+  const coupons = Array.isArray(row.cvs_coupons) ? row.cvs_coupons : [];
+  const woolixId = row.woolix_cvs_order_id || row.job_id;
+  res.json({
+    ok: true,
+    status: "complete",
+    order_id: woolixId,
+    local_order_id: row.job_id,
+    coupons,
+    pending_coupons: !coupons.length,
+    woolix_cost_usd: row.woolix_cost_usd,
+    credits_used: row.credits_used,
+    credits_remaining: row.credits_remaining,
+  });
+});
+
 app.post("/api/admin/chevron/purchase", async (req, res) => {
   if (!adminOk(req)) {
     res.status(401).json({ error: "Unauthorized" });
@@ -2753,56 +2858,55 @@ app.post("/api/admin/chevron/purchase", async (req, res) => {
     res.status(400).json({ error: "Invalid Chevron & Texaco offer." });
     return;
   }
-  try {
-    const bought = await purchaseCvsFromWoolix(getChevronPurchaseCtx(), offer, qty);
-    const { order, woolixOrderId, coupons, st, woolixCost, creditsUsed, creditsRemaining } = bought;
-    const adminEmail = String(body.admin_email || "admin").trim() || "admin";
-    upsertOrder(DATA_DIR, {
-      id: randomUUID(),
-      logged_at: new Date().toISOString(),
-      job_id: woolixOrderId,
-      woolix_cvs_order_id: woolixOrderId,
-      status: st === "partial" ? "queued" : "confirmed",
-      brand: "chevron",
-      brand_name: "Chevron & Texaco",
-      store_name: "Rewards",
-      items_summary:
-        order.label ||
-        `Chevron & Texaco Rewards × ${bought.qty}${note ? ` (${note})` : ""}`,
-      cvs_label: order.label || "Chevron & Texaco Rewards",
-      payment_method: "woolix_credits",
-      buyer: "admin",
-      balance_charged: 0,
-      customer_total: woolixCost > 0 ? moneyUsd(woolixCost) : null,
-      woolix_cost_usd: woolixCost > 0 ? woolixCost : null,
-      api_subtotal: woolixCost > 0 ? moneyUsd(woolixCost) : null,
-      credits_used: creditsUsed,
-      credits_remaining: creditsRemaining,
-      user_email: adminEmail,
-      cvs_coupons: coupons,
-    });
-    try {
-      await pollWoolixCreditsLive();
-    } catch {
-      /* */
-    }
-    res.json({
-      ok: true,
-      status: order.status,
-      order_id: woolixOrderId,
-      coupons,
-      pending_coupons: !coupons.length,
-      woolix_cost_usd: woolixCost,
-      credits_used: creditsUsed,
-      credits_remaining: creditsRemaining,
-    });
-  } catch (e) {
-    const code = e.status || 502;
-    res.status(code).json({
-      error: e.message || "Chevron & Texaco purchase failed",
-      code: e.code || null,
-    });
-  }
+  const localId = randomUUID();
+  const loggedAt = new Date().toISOString();
+  const adminEmail = String(body.admin_email || "admin").trim() || "admin";
+  upsertOrder(DATA_DIR, {
+    id: localId,
+    logged_at: loggedAt,
+    job_id: localId,
+    status: "processing",
+    brand: "chevron",
+    brand_name: "Chevron & Texaco",
+    store_name: "Rewards",
+    items_summary: `Chevron & Texaco Rewards × ${qty}${note ? ` (${note})` : ""} (buying…)`,
+    cvs_label: "Chevron & Texaco Rewards",
+    payment_method: "woolix_credits",
+    buyer: "admin",
+    balance_charged: 0,
+    user_email: adminEmail,
+  });
+  res.json({
+    ok: true,
+    status: "processing",
+    poll: true,
+    order_id: localId,
+    coupons: [],
+  });
+  fulfillAdminRewardsShopPurchase(localId, () =>
+    purchaseCvsFromWoolix(getChevronPurchaseCtx(), offer, qty, { waitForCouponsMs: 90_000 }).then(
+      (bought) => {
+        const { order } = bought;
+        return {
+          ...bought,
+          patch: {
+            logged_at: loggedAt,
+            brand: "chevron",
+            brand_name: "Chevron & Texaco",
+            store_name: "Rewards",
+            items_summary:
+              order.label ||
+              `Chevron & Texaco Rewards × ${bought.qty}${note ? ` (${note})` : ""}`,
+            cvs_label: order.label || "Chevron & Texaco Rewards",
+            payment_method: "woolix_credits",
+            buyer: "admin",
+            balance_charged: 0,
+            user_email: adminEmail,
+          },
+        };
+      },
+    ),
+  );
 });
 
 app.post("/api/admin/cvs/purchase", async (req, res) => {
@@ -2818,51 +2922,54 @@ app.post("/api/admin/cvs/purchase", async (req, res) => {
     res.status(400).json({ error: "Invalid coupon offer." });
     return;
   }
-  try {
-    const bought = await purchaseCvsFromWoolix(getCvsPurchaseCtx(), offer, qty);
-    const { order, woolixOrderId, coupons, st, woolixCost, creditsUsed, creditsRemaining } = bought;
-    const adminEmail = String(body.admin_email || "admin").trim() || "admin";
-    upsertOrder(DATA_DIR, {
-      id: randomUUID(),
-      logged_at: new Date().toISOString(),
-      job_id: woolixOrderId,
-      woolix_cvs_order_id: woolixOrderId,
-      status: st === "partial" ? "queued" : "confirmed",
-      brand: "cvs",
-      brand_name: "CVS",
-      store_name: "Coupons",
-      items_summary: order.label || `CVS $${bought.offer} off × ${bought.qty}${note ? ` (${note})` : ""}`,
-      cvs_label: order.label || `CVS $${bought.offer} off`,
-      payment_method: "woolix_credits",
-      buyer: "admin",
-      balance_charged: 0,
-      customer_total: woolixCost > 0 ? moneyUsd(woolixCost) : null,
-      woolix_cost_usd: woolixCost > 0 ? woolixCost : null,
-      api_subtotal: woolixCost > 0 ? moneyUsd(woolixCost) : null,
-      credits_used: creditsUsed,
-      credits_remaining: creditsRemaining,
-      user_email: adminEmail,
-      cvs_coupons: coupons,
-    });
-    try {
-      await pollWoolixCreditsLive();
-    } catch {
-      /* */
-    }
-    res.json({
-      ok: true,
-      status: order.status,
-      order_id: woolixOrderId,
-      coupons,
-      pending_coupons: !coupons.length,
-      woolix_cost_usd: woolixCost,
-      credits_used: creditsUsed,
-      credits_remaining: creditsRemaining,
-    });
-  } catch (e) {
-    const code = e.status || 502;
-    res.status(code).json({ error: e.message || "CVS purchase failed", code: e.code || null });
-  }
+  const localId = randomUUID();
+  const loggedAt = new Date().toISOString();
+  const adminEmail = String(body.admin_email || "admin").trim() || "admin";
+  upsertOrder(DATA_DIR, {
+    id: localId,
+    logged_at: loggedAt,
+    job_id: localId,
+    status: "processing",
+    brand: "cvs",
+    brand_name: "CVS",
+    store_name: "Coupons",
+    items_summary: `CVS $${offer} off × ${qty}${note ? ` (${note})` : ""} (buying…)`,
+    cvs_label: `CVS $${offer} off`,
+    payment_method: "woolix_credits",
+    buyer: "admin",
+    balance_charged: 0,
+    user_email: adminEmail,
+  });
+  res.json({
+    ok: true,
+    status: "processing",
+    poll: true,
+    order_id: localId,
+    coupons: [],
+  });
+  fulfillAdminRewardsShopPurchase(localId, () =>
+    purchaseCvsFromWoolix(getCvsPurchaseCtx(), offer, qty, { waitForCouponsMs: 90_000 }).then(
+      (bought) => {
+        const { order } = bought;
+        return {
+          ...bought,
+          patch: {
+            logged_at: loggedAt,
+            brand: "cvs",
+            brand_name: "CVS",
+            store_name: "Coupons",
+            items_summary:
+              order.label || `CVS $${bought.offer} off × ${bought.qty}${note ? ` (${note})` : ""}`,
+            cvs_label: order.label || `CVS $${bought.offer} off`,
+            payment_method: "woolix_credits",
+            buyer: "admin",
+            balance_charged: 0,
+            user_email: adminEmail,
+          },
+        };
+      },
+    ),
+  );
 });
 
 app.get("/api/admin/config", (req, res) => {

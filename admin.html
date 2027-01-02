@@ -387,6 +387,59 @@ $("#brandfilt")?.addEventListener("click",e=>{
 });
 $("#brandref")?.addEventListener("click",()=>loadBrandAdmin());
 
+function renderAdminShopPurchaseResult(r,labelDone,res){
+  const coupons=r.coupons||[];
+  const copyLabel=coupons.length===1?"Copy coupon":`Copy all ${coupons.length}`;
+  const oid=r.order_id||r.local_order_id||"";
+  if(res){
+    res.classList.remove("hidden");
+    res.innerHTML=`<p class="admin-shop-result-title">✓ ${esc(labelDone)} complete</p>
+      <p class="lede good" style="margin:0 0 10px">Order <code>${esc(oid)}</code> · Woolix cost ${moneyNum(r.woolix_cost_usd)}${r.credits_used!=null?` · ${esc(r.credits_used)} credits used`:""} · logged under <strong>Orders</strong></p>
+      ${coupons.length?`<button type="button" class="btn" id="shopcopyall" style="width:100%;margin-bottom:10px">${esc(copyLabel)}</button>`:""}
+      ${coupons.map(c=>adminCvsCouponBlock(c)).join("")}
+      ${!coupons.length?"<p class=\"lede warn\">Details pending — check Orders or run validity check with the order ID.</p>":""}
+      <div class="btnrow" style="margin-top:12px"><button type="button" class="btn ghost" id="shopvieword">Open in Orders</button></div>`;
+    res.scrollIntoView({behavior:"smooth",block:"nearest"});
+  }
+  $("#shopcopyall")?.addEventListener("click",()=>void copyText(adminFormatAllCvsCouponsPlain(coupons), "Copied"));
+  $("#shopvieword")?.addEventListener("click",()=>{
+    $("#tabs button[data-tab='orders']")?.click();
+    setTimeout(()=>loadOrders(),50);
+  });
+  const cred=$("#shopcredits");
+  api("/api/admin/shop").then(d=>{
+    const w=d.woolix||{};
+    if(cred&&w.credits_remaining!=null)cred.textContent=`Woolix credits: ${w.credits_remaining} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + rewards on your key)`;
+  }).catch(()=>{});
+}
+async function pollAdminRewardsPurchase(orderId,labelDone,res,opts={}){
+  const maxMs=opts.maxMs??180000;
+  const intervalMs=opts.intervalMs??3500;
+  const started=Date.now();
+  const tick=async()=>{
+    const elapsed=Math.round((Date.now()-started)/1000);
+    if(res)res.innerHTML=`<p class="lede" style="margin:0">Buying… Woolix is fulfilling (${elapsed}s). Can take 1–2 minutes — leave this tab open.</p>`;
+  };
+  await tick();
+  while(Date.now()-started<maxMs){
+    let st;
+    try{
+      st=await api(`/api/admin/rewards-purchase/${encodeURIComponent(orderId)}`);
+    }catch(e){
+      if(e.message&&(e.message.includes("failed")||e.message.includes("502")))throw e;
+      await new Promise(r=>setTimeout(r,intervalMs));
+      await tick();
+      continue;
+    }
+    if(String(st.status||"").toLowerCase()==="processing"){
+      await new Promise(r=>setTimeout(r,intervalMs));
+      await tick();
+      continue;
+    }
+    return st;
+  }
+  throw new Error("Still processing — open the Orders tab and refresh in a minute (your Woolix buy may still complete).");
+}
 function bindAdminShopBuyButtons(grid, purchasePath, labelDone){
   grid.querySelectorAll("[data-shop-buy]").forEach(btn=>{
     btn.onclick=async()=>{
@@ -396,35 +449,15 @@ function bindAdminShopBuyButtons(grid, purchasePath, labelDone){
       const note=($("#shopnote")?.value||"").trim();
       btn.disabled=true;
       const res=$("#shopresult");
-      if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede" style="margin:0">Buying… allow up to 90 seconds.</p>`;}
+      if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede" style="margin:0">Starting purchase…</p>`;}
       $("#tab-shop")?.scrollIntoView({behavior:"smooth",block:"start"});
       try{
         const body={qty,note,admin_email:"admin"};
         if(/^\d+$/.test(String(offer)))body.offer=Number(offer);
         else body.offer=offer;
-        const r=await api(purchasePath,{method:"POST",body:JSON.stringify(body)});
-        const coupons=r.coupons||[];
-        const copyLabel=coupons.length===1?"Copy coupon":`Copy all ${coupons.length}`;
-        if(res){
-          res.classList.remove("hidden");
-          res.innerHTML=`<p class="admin-shop-result-title">✓ ${esc(labelDone)} complete</p>
-            <p class="lede good" style="margin:0 0 10px">Order <code>${esc(r.order_id||"")}</code> · Woolix cost ${moneyNum(r.woolix_cost_usd)}${r.credits_used!=null?` · ${esc(r.credits_used)} credits used`:""} · logged under <strong>Orders</strong></p>
-            ${coupons.length?`<button type="button" class="btn" id="shopcopyall" style="width:100%;margin-bottom:10px">${esc(copyLabel)}</button>`:""}
-            ${coupons.map(c=>adminCvsCouponBlock(c)).join("")}
-            ${!coupons.length?"<p class=\"lede warn\">Details pending — check Orders or run validity check with the order ID.</p>":""}
-            <div class="btnrow" style="margin-top:12px"><button type="button" class="btn ghost" id="shopvieword">Open in Orders</button></div>`;
-          res.scrollIntoView({behavior:"smooth",block:"nearest"});
-        }
-        $("#shopcopyall")?.addEventListener("click",()=>void copyText(adminFormatAllCvsCouponsPlain(coupons), "Copied"));
-        $("#shopvieword")?.addEventListener("click",()=>{
-          $("#tabs button[data-tab='orders']")?.click();
-          setTimeout(()=>loadOrders(),50);
-        });
-        const cred=$("#shopcredits");
-        api("/api/admin/shop").then(d=>{
-          const w=d.woolix||{};
-          if(cred&&w.credits_remaining!=null)cred.textContent=`Woolix credits: ${w.credits_remaining} · $${w.credit_usd_rate??adminCreditUsd}/credit (food + rewards on your key)`;
-        }).catch(()=>{});
+        let r=await api(purchasePath,{method:"POST",body:JSON.stringify(body)});
+        if(r.poll&&r.order_id)r=await pollAdminRewardsPurchase(r.order_id,labelDone,res);
+        renderAdminShopPurchaseResult(r,labelDone,res);
       }catch(e){
         if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede warn" style="margin:0">${esc(e.message)}</p>`;}
       }finally{btn.disabled=false}
