@@ -414,26 +414,23 @@ function renderAdminShopPurchaseResult(r,labelDone,res){
 }
 async function pollAdminRewardsPurchase(orderId,labelDone,res,opts={}){
   const maxMs=opts.maxMs??180000;
-  const intervalMs=opts.intervalMs??3500;
+  const intervalMs=opts.intervalMs??1500;
   const started=Date.now();
-  const tick=async()=>{
-    const elapsed=Math.round((Date.now()-started)/1000);
-    if(res)res.innerHTML=`<p class="lede" style="margin:0">Buying… Woolix is fulfilling (${elapsed}s). Can take 1–2 minutes — leave this tab open.</p>`;
+  const showWait=(elapsed)=>{
+    if(res)res.innerHTML=`<p class="lede" style="margin:0">Still buying… ${elapsed}s (Woolix is slow right now). Tab can stay open; check <strong>Orders</strong> if this times out.</p>`;
   };
-  await tick();
   while(Date.now()-started<maxMs){
+    showWait(Math.round((Date.now()-started)/1000));
     let st;
     try{
       st=await api(`/api/admin/rewards-purchase/${encodeURIComponent(orderId)}`);
     }catch(e){
-      if(e.message&&(e.message.includes("failed")||e.message.includes("502")))throw e;
+      if(e.message&&(e.message.includes("failed")||e.message.includes("Purchase failed")||e.message.includes("502")))throw e;
       await new Promise(r=>setTimeout(r,intervalMs));
-      await tick();
       continue;
     }
     if(String(st.status||"").toLowerCase()==="processing"){
       await new Promise(r=>setTimeout(r,intervalMs));
-      await tick();
       continue;
     }
     return st;
@@ -456,7 +453,9 @@ function bindAdminShopBuyButtons(grid, purchasePath, labelDone){
         if(/^\d+$/.test(String(offer)))body.offer=Number(offer);
         else body.offer=offer;
         let r=await api(purchasePath,{method:"POST",body:JSON.stringify(body)});
-        if(r.poll&&r.order_id)r=await pollAdminRewardsPurchase(r.order_id,labelDone,res);
+        if(r.poll&&r.order_id&&!r.coupons?.length&&String(r.status||"").toLowerCase()!=="complete"){
+          r=await pollAdminRewardsPurchase(r.order_id,labelDone,res);
+        }
         renderAdminShopPurchaseResult(r,labelDone,res);
       }catch(e){
         if(res){res.classList.remove("hidden");res.innerHTML=`<p class="lede warn" style="margin:0">${esc(e.message)}</p>`;}
