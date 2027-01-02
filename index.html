@@ -830,25 +830,36 @@ function woolixItemFromCartLine(l){
   }
   return it;
 }
+function modifierOptionPriceKey(o){
+  if(!o)return null;
+  const cid=optionChoiceId(o);
+  if(cid!=null)return `c:${cid}`;
+  const optId=optionStringId(o);
+  return optId?`o:${optId}`:null;
+}
+function addModifierOptionPrice(seen,flat,o,bump){
+  const key=modifierOptionPriceKey(o);
+  if(!key||seen.has(key))return;
+  seen.add(key);
+  bump(o);
+}
 function modifierAddForSelection(groups,sel){
   if(!groups?.length||!sel)return 0;
   let add=0;const seen=new Set();
   const bump=o=>{const p=optionUnitPrice(o);if(p>0)add+=p;};
   const flat=allModifierGroupsFlat(groups);
   for(const id of sel.choice_ids||[]){
-    const key=`c:${id}`;if(seen.has(key))continue;seen.add(key);
     for(const g of flat){
       const o=(g.options||g.choices||[]).find(x=>optionChoiceId(x)===Number(id));
-      if(o){bump(o);break;}
+      if(o){addModifierOptionPrice(seen,flat,o,bump);break;}
     }
   }
   for(const c of sel.choices||[]){
     const oid=c.option_id!=null?String(c.option_id):c.choice_id!=null?String(c.choice_id):"";
-    const key=`o:${oid}:${c.group_id??""}`;
-    if(!oid||seen.has(key))continue;seen.add(key);
+    if(!oid)continue;
     for(const g of flat){
       const o=(g.options||g.choices||[]).find(x=>optionStringId(x)===oid||String(optionChoiceId(x))===oid);
-      if(o){bump(o);break;}
+      if(o){addModifierOptionPrice(seen,flat,o,bump);break;}
     }
   }
   return round2(add);
@@ -2722,7 +2733,7 @@ function renderCart(){
   else $("#cartlines").innerHTML=S.cart.map((l,i)=>`
     <div class="cartline">
       <div class="nm">${esc(l.name)}${l.labels&&l.labels.length?`<span class="sel">${esc(l.labels.join(", "))}</span>`:""}
-        <span class="sel">${money(l.menu!=null?l.menu:l.cost)} each</span></div>
+        <span class="sel">${money(l.retail!=null?l.retail:(l.menu!=null?l.menu:l.cost))} each</span></div>
       <div class="qty"><button aria-label="decrease" data-i="${i}" data-d="-1">−</button><span>${l.qty}</span><button aria-label="increase" data-i="${i}" data-d="1">+</button></div>
     </div>`).join("");
   $("#cartlines").querySelectorAll(".qty button").forEach(x=>x.onclick=()=>changeQty(+x.dataset.i,+x.dataset.d));

@@ -610,6 +610,12 @@ function isCvsLoggedOrder(order) {
   return false;
 }
 
+function isCfaLoggedOrder(order) {
+  if (!order) return false;
+  if (order.brand === "cfa") return true;
+  return rewardsSegmentForOrder(order) === "cfa";
+}
+
 function rewardsSegmentForOrder(order) {
   if (order?.brand === "chevron") return "chevron";
   if (order?.brand === "cfa") return "cfa";
