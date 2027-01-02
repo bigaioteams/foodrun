@@ -1824,10 +1824,25 @@ function cfaCartAdd(line){
 }
 function cfaCartRemove(key){CFA_CART=CFA_CART.filter(l=>l.reward_name!==key);}
 function cfaCartTotal(){return round2(CFA_CART.reduce((a,l)=>a+(Number(l.price)||0),0));}
+function cfaCaptureLocatorIntoState(storeState={}){
+  const next={...storeState};
+  const zip=$("#cfazip")?.value?.trim();
+  const selected=$("#cfastoresel")?.value?.trim();
+  const fulfillEl=document.querySelector('#cfabox input[name="cfafulfill"]:checked');
+  const fulfillment_method=fulfillEl?Number(fulfillEl.value):undefined;
+  const first_name=$("#cfafirst")?.value;
+  const last_name=$("#cfalast")?.value;
+  if(zip)next.zip=zip;
+  if(selected)next.selected=selected;
+  if(fulfillment_method===1||fulfillment_method===2)next.fulfillment_method=fulfillment_method;
+  if(first_name!=null&&String(first_name).trim()!=="")next.first_name=String(first_name).trim();
+  if(last_name!=null&&String(last_name).trim()!=="")next.last_name=String(last_name).trim();
+  return next;
+}
 function cfaLocatorFields(){
   return {
     location_number:$("#cfastoresel")?.value?.trim()||"",
-    fulfillment_method:Number(document.querySelector('input[name="cfafulfill"]:checked')?.value)||1,
+    fulfillment_method:Number(document.querySelector('#cfabox input[name="cfafulfill"]:checked')?.value)||1,
     first_name:$("#cfafirst")?.value?.trim()||"Alex",
     last_name:$("#cfalast")?.value?.trim()||"Reed",
   };
@@ -2198,9 +2213,13 @@ function cfaCartBarHtml(){
 function renderCfaRewards(data,storeState={}){
   const box=$("#cfabox");
   if(!box)return;
+  storeState=cfaCaptureLocatorIntoState(storeState);
   const offers=Array.isArray(data?.offers)?data.offers:[];
   const zip=storeState.zip||S.zip||"";
   const stores=storeState.stores||[];
+  const fulfill=storeState.fulfillment_method===2?2:1;
+  const firstName=storeState.first_name!=null?String(storeState.first_name):"Alex";
+  const lastName=storeState.last_name!=null?String(storeState.last_name):"Reed";
   const balNote=rewardsBalanceBar("cfasignin");
   const storeOpts=stores.length
     ?stores.map(s=>`<option value="${esc(s.id)}"${storeState.selected===s.id?" selected":""}>${esc(s.name||s.id)} — ${esc(s.distance!=null?`${s.distance} mi`:"")}</option>`).join("")
@@ -2223,12 +2242,12 @@ function renderCfaRewards(data,storeState={}){
         </label>
         <div class="cfa-fulfill">
           <span class="cfa-fulfill-label">Pickup</span>
-          <label><input type="radio" name="cfafulfill" value="1" checked> Carry-out</label>
-          <label><input type="radio" name="cfafulfill" value="2"> Drive-thru</label>
+          <label><input type="radio" name="cfafulfill" value="1"${fulfill===1?" checked":""}> Carry-out</label>
+          <label><input type="radio" name="cfafulfill" value="2"${fulfill===2?" checked":""}> Drive-thru</label>
         </div>
         <div class="cfa-name-row">
-          <label class="field"><span>First name</span><input id="cfafirst" value="Alex" maxlength="40"></label>
-          <label class="field"><span>Last name</span><input id="cfalast" value="Reed" maxlength="40"></label>
+          <label class="field"><span>First name</span><input id="cfafirst" value="${esc(firstName)}" maxlength="40"></label>
+          <label class="field"><span>Last name</span><input id="cfalast" value="${esc(lastName)}" maxlength="40"></label>
         </div>
       </div>
     </div>
@@ -2244,7 +2263,7 @@ function renderCfaRewards(data,storeState={}){
       .then(r=>r.json().then(d=>({ok:r.ok,d})))
       .then(({ok,d})=>{
         if(!ok)throw new Error(d.error||"Could not find stores");
-        renderCfaRewards(data,{zip:z,stores:d.stores||[],selected:d.stores?.[0]?.id||""});
+        renderCfaRewards(data,cfaCaptureLocatorIntoState({zip:z,stores:d.stores||[],selected:d.stores?.[0]?.id||""}));
         toast(d.stores?.length?`${d.stores.length} restaurant(s)`:"No stores found",d.stores?.length?0:1);
       })
       .catch(e=>toast(e.message,1));
