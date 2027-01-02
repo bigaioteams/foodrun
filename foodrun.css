@@ -202,6 +202,86 @@ body[data-step="1"] main { padding-top: 12px; padding-bottom: 40px; }
 .cfa-name-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .rewards-coupon-face--text { font-size: 13px; font-weight: 700; padding: 4px 8px; }
 .cfa-qr-img { max-width: 220px; }
+.rewards-pay-header {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.22);
+}
+.rewards-pay-header-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rewards-pay-header-hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.45; }
+.rewards-pay-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: 999px; font-size: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.rewards-pay-pill.is-balance { background: rgba(255, 153, 0, 0.12); border-color: rgba(255, 153, 0, 0.35); }
+.rewards-pay-pill.is-crypto { background: rgba(130, 201, 255, 0.1); border-color: rgba(130, 201, 255, 0.28); }
+.rewards-pay-pill strong { font-size: 13px; }
+.btn-sm { padding: 6px 12px; font-size: 12px; }
+.cfa-setup-card {
+  padding: 14px; margin-bottom: 16px; border-radius: 16px;
+  border: 1px solid rgba(221, 36, 36, 0.22);
+  background: rgba(221, 36, 36, 0.06);
+}
+.cfa-menu-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+@media (min-width: 520px) {
+  .cfa-menu-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.cfa-menu-card {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px 14px 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.12));
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.cfa-menu-card.is-in-cart {
+  border-color: rgba(255, 153, 0, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 153, 0, 0.2);
+}
+.cfa-menu-card-top { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
+.cfa-menu-daypart { color: #ff8787; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.cfa-menu-title { margin: 0; font-size: 15px; line-height: 1.35; }
+.cfa-menu-retail { margin: 0; font-size: 12px; color: var(--dim); }
+.cfa-menu-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.cfa-menu-price { font-size: 20px; font-weight: 800; }
+.cfa-sheet { padding-bottom: 8px; }
+.cfa-cart-bar {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -4px -8px;
+  padding: 12px 4px 4px;
+  background: linear-gradient(180deg, transparent, rgba(8, 8, 12, 0.92) 24%, rgba(8, 8, 12, 0.98));
+  z-index: 2;
+}
+.cfa-cart-bar-inner {
+  border: 1px solid rgba(255, 153, 0, 0.35);
+  border-radius: 16px;
+  padding: 12px 14px;
+  background: rgba(20, 14, 8, 0.95);
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.45);
+}
+.cfa-cart-summary { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.cfa-cart-summary span { font-size: 18px; font-weight: 800; }
+.cfa-cart-lines { list-style: none; margin: 0 0 10px; padding: 0; max-height: 88px; overflow: auto; }
+.cfa-cart-lines li {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: 12px; padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.cfa-cart-rm {
+  border: none; background: transparent; color: var(--muted); font-size: 18px; line-height: 1;
+  cursor: pointer; padding: 0 4px;
+}
+.cfa-cart-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cfa-cart-actions .cfa-checkout-btn { flex: 1; min-width: 9rem; }
+.cfa-cart-email { margin: 0 0 8px !important; }
 .sheet.sheet-rewards {
   width: min(440px, 100%);
   padding: 20px 20px 22px;

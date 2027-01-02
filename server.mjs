@@ -39,6 +39,11 @@ import {
   streamCfaQrPng,
 } from "./lib/cfa-woolix.mjs";
 import {
+  findCfaRewardDetail,
+  fulfillRewardsCryptoPurchase,
+  quoteRewardsCheckout,
+} from "./lib/rewards-crypto-fulfill.mjs";
+import {
   fetchRewardsOffersUpstream,
   fetchRewardsWoolixOrderById,
   placeRewardsWoolixOrder,
@@ -803,15 +808,55 @@ function mapChevronOffersForStore(woolixOffers, chevronCfg) {
   });
 }
 
-function findCfaRewardDetail(woolixData, rewardName) {
-  const want = String(rewardName || "").trim();
-  const details = Array.isArray(woolixData?.details) ? woolixData.details : [];
-  return details.find(
-    (d) =>
-      cfaRewardKey(d) === want ||
-      String(d.formatted || "").trim() === want ||
-      String(d.reward || "").trim() === want,
-  );
+function rewardsFulfillDeps(pending) {
+  const meta = pending?.meta && typeof pending.meta === "object" ? pending.meta : {};
+  return {
+    getCvsPurchaseCtx,
+    getChevronPurchaseCtx,
+    fetchCfaCatalogUpstream,
+    placeCfaWoolixOrder: (body, idem) => placeCfaWoolixOrder(API_BASE, API_KEY, body, idem),
+    waitForCfaWoolixOrder,
+    cfaWholesaleUsd,
+    creditUsd: woolixCreditUsdRate(),
+    mergeCfaConfig,
+    mergeChevronConfig,
+    mergeCvsConfig,
+    readStoreConfig,
+    customerPriceForChevronOffer,
+    customerPriceForOffer,
+    fetchChevronOffersUpstream,
+    fetchCvsOffersUpstream,
+    cvsListCreditUsd,
+    roundPrice,
+    userId: pending?.user_id || meta.user_id || "",
+    userEmail: pending?.user_email || meta.user_email || "",
+  };
+}
+
+async function placeOrderForPending(pending) {
+  if (pending?.rewards_payload && typeof pending.rewards_payload === "object") {
+    const result = await fulfillRewardsCryptoPurchase(pending.rewards_payload, rewardsFulfillDeps(pending));
+    const row = result.rewards_order;
+    if (row) {
+      const meta = pending.meta && typeof pending.meta === "object" ? pending.meta : {};
+      upsertOrder(DATA_DIR, {
+        ...row,
+        customer_total: meta.customer_total || moneyUsd(Number(pending.price_amount) || 0),
+        crypto_checkout_id: pending.id,
+        crypto_amount_usd: pending.price_amount ?? null,
+        crypto_payment_status: pending.payment_status || "",
+        ...cryptoRefundSnapshot(pending),
+      });
+    }
+    return {
+      job_id: result.job_id,
+      coupons: result.coupons,
+      job_ids: result.job_ids,
+      rewards_kind: pending.rewards_payload.kind,
+    };
+  }
+  const data = await placeWoolixOrder(pending.woolix_payload);
+  return { job_id: data.job_id };
 }
 
 async function fetchCfaCatalogUpstream() {
@@ -1120,6 +1165,85 @@ app.post("/api/payments/nowpayments/checkout", async (req, res) => {
   }
 });
 
+app.post("/api/rewards/quote", async (req, res) => {
+  const body = req.body || {};
+  const rewards_payload = body.rewards_payload || body;
+  if (!rewards_payload?.kind) {
+    res.status(400).json({ error: "rewards_payload.kind required" });
+    return;
+  }
+  try {
+    const quoted = await quoteRewardsCheckout(rewards_payload, rewardsFulfillDeps({}));
+    res.json(quoted);
+  } catch (e) {
+    res.status(e.status || 502).json({ error: customerFacingMessage(e.message, "Could not price this order.") });
+  }
+});
+
+app.post("/api/rewards/crypto/checkout", async (req, res) => {
+  const cfg = readStoreConfig();
+  const cryptoCfg = mergePayments(cfg.payments).crypto;
+  if (cryptoCfg.enabled === false || cryptoCfg.mode !== "nowpayments") {
+    res.status(400).json({ error: "Crypto payments are not enabled." });
+    return;
+  }
+  if (!nowpaymentsConfigured()) {
+    res.status(503).json({ error: "NOWPayments is not configured on the server." });
+    return;
+  }
+  const body = req.body || {};
+  const rewards_payload = body.rewards_payload;
+  if (!rewards_payload?.kind) {
+    res.status(400).json({ error: "rewards_payload required" });
+    return;
+  }
+  const user = sessionUser(req);
+  const guestEmail = String(body.customer_email || body.meta?.user_email || "").trim().toLowerCase();
+  try {
+    const quoted = await quoteRewardsCheckout(rewards_payload, rewardsFulfillDeps({}));
+    const total = quoted.total;
+    if (!Number.isFinite(total) || total < 0.5) {
+      res.status(400).json({ error: "Invalid order total for crypto payment." });
+      return;
+    }
+    const kind = String(rewards_payload.kind).toLowerCase();
+    const brandName =
+      kind === "cfa" ? "Chick-fil-A Rewards" : kind === "chevron" ? "Chevron & Texaco" : "CVS ExtraCare";
+    const items_summary =
+      body.meta?.items_summary ||
+      (kind === "cfa"
+        ? `${quoted.item_count || 1} Chick-fil-A reward item(s)`
+        : kind === "chevron"
+          ? "Chevron & Texaco Rewards"
+          : `CVS coupon × ${quoted.qty || 1}`);
+    const result = await startNowpaymentsCheckout({
+      dataDir: DATA_DIR,
+      publicOrigin: requestOrigin(req),
+      priceAmount: total,
+      woolixPayload: null,
+      rewardsPayload: rewards_payload,
+      meta: {
+        rewards_kind: kind,
+        brand: kind,
+        brand_name: brandName,
+        store_name: body.meta?.store_name || rewards_payload.store_name || "Rewards",
+        customer_total: moneyUsd(total),
+        items_summary,
+        user_email: guestEmail || user?.email || "",
+        user_id: user?.id || "",
+      },
+      payCurrency: body.pay_currency || cryptoCfg.payCurrency || "",
+      userId: user?.id || "",
+      userEmail: guestEmail || user?.email || "",
+    });
+    const pending = findPending(DATA_DIR, result.checkoutId);
+    persistPendingCheckoutOrder(pending, { status: "awaiting_crypto", job_id: "" });
+    res.json({ ...result, total, rewards_kind: kind, item_count: quoted.item_count, qty: quoted.qty });
+  } catch (e) {
+    res.status(e.status || 502).json({ error: customerFacingMessage(e.message, "Could not start crypto checkout.") });
+  }
+});
+
 /** Public lookup so customer can recover refund IDs after refresh (job_id is unguessable). */
 app.get("/api/payments/refund-info", (req, res) => {
   const jobId = String(req.query.job_id || "").trim();
@@ -1186,11 +1310,11 @@ app.post("/api/payments/nowpayments/finalize", async (req, res) => {
     const result = await finalizeCheckout({
       dataDir: DATA_DIR,
       checkoutId,
-      placeWoolix: placeWoolixOrder,
+      placeOrder: placeOrderForPending,
     });
     if (result.ok && result.job_id) {
       const pending = findPending(DATA_DIR, checkoutId);
-      persistQueuedCryptoOrder(pending, result.job_id);
+      if (!pending?.rewards_payload) persistQueuedCryptoOrder(pending, result.job_id);
     }
     res.status(result.ok ? 200 : 202).json(result);
   } catch (e) {
@@ -1238,10 +1362,14 @@ app.post("/api/payments/nowpayments/ipn", async (req, res) => {
   }
   if (orderId && (paymentStatus === "finished" || paymentStatus === "confirmed")) {
     try {
-      const fin = await finalizeCheckout({ dataDir: DATA_DIR, checkoutId: orderId, placeWoolix: placeWoolixOrder });
+      const fin = await finalizeCheckout({
+        dataDir: DATA_DIR,
+        checkoutId: orderId,
+        placeOrder: placeOrderForPending,
+      });
       if (fin.ok && fin.job_id) {
         const pending = findPending(DATA_DIR, orderId);
-        persistQueuedCryptoOrder(pending, fin.job_id);
+        if (!pending?.rewards_payload) persistQueuedCryptoOrder(pending, fin.job_id);
       }
     } catch (e) {
       console.warn("NOWPayments IPN finalize:", e.message);
@@ -1750,109 +1878,66 @@ app.post("/api/cfa/purchase", async (req, res) => {
   const user = requireSessionUser(req, res);
   if (!user) return;
   const body = req.body || {};
-  const reward_name = String(body.reward_name || body.reward || "").trim();
   const location_number = String(body.location_number || body.store || "").trim();
-  if (!reward_name || !location_number) {
-    res.status(400).json({ error: "Pick a store and menu item." });
+  if (!location_number) {
+    res.status(400).json({ error: "Pick a restaurant." });
     return;
   }
-  const woolixCat = await fetchCfaCatalogUpstream();
-  if (!woolixCat.ok) {
-    res.status(502).json({ error: customerFacingMessage(woolixCat.error, "Could not verify menu.") });
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length && (body.reward_name || body.reward)) {
+    items.push({ reward_name: String(body.reward_name || body.reward).trim() });
+  }
+  if (!items.length) {
+    res.status(400).json({ error: "Add at least one menu item." });
     return;
   }
-  const detail = findCfaRewardDetail(woolixCat.data, reward_name);
-  if (!detail) {
-    res.status(404).json({ error: "That menu item is not available today." });
-    return;
-  }
-  const creditUsd = woolixCreditUsdRate();
-  const cfaCfg = mergeCfaConfig(cfg.cfa);
-  const total = customerPriceForCfaReward(detail, cfaCfg, creditUsd);
-  if (total <= 0) {
-    res.status(400).json({ error: "This item is not available for purchase right now." });
-    return;
-  }
-  const fulfillment = Number(body.fulfillment_method);
-  const fulfillment_method = fulfillment === 2 ? 2 : 1;
-  const selections =
-    body.selections && typeof body.selections === "object" && !Array.isArray(body.selections)
-      ? body.selections
-      : {};
-  const first_name = String(body.first_name || "Alex").trim().slice(0, 40) || "Alex";
-  const last_name = String(body.last_name || "Reed").trim().slice(0, 40) || "Reed";
+  const rewards_payload = {
+    kind: "cfa",
+    items,
+    location_number,
+    fulfillment_method: Number(body.fulfillment_method) === 2 ? 2 : 1,
+    first_name: String(body.first_name || "Alex").trim().slice(0, 40) || "Alex",
+    last_name: String(body.last_name || "Reed").trim().slice(0, 40) || "Reed",
+    selections:
+      body.selections && typeof body.selections === "object" && !Array.isArray(body.selections)
+        ? body.selections
+        : {},
+  };
   let deducted = false;
-  const label = String(detail.reward || reward_name);
+  let total = 0;
   try {
-    deductBalance(DATA_DIR, user.id, total, `Chick-fil-A: ${label}`);
-    deducted = true;
-    const idem = randomUUID();
-    const placed = await placeCfaWoolixOrder(
-      API_BASE,
-      API_KEY,
-      {
-        location_number,
-        reward_name: cfaRewardKey(detail) || reward_name,
-        selections,
-        fulfillment_method,
-        first_name,
-        last_name,
-        submit: true,
-      },
-      idem,
+    const quoted = await quoteRewardsCheckout(rewards_payload, rewardsFulfillDeps({}));
+    total = quoted.total;
+    deductBalance(
+      DATA_DIR,
+      user.id,
+      total,
+      items.length > 1 ? `Chick-fil-A × ${items.length}` : `Chick-fil-A: ${quoted.lines?.[0]?.label || "reward"}`,
     );
-    const jobId = String(placed.job_id || placed.id || "").trim();
-    if (!jobId) throw new Error("Order did not return a job id");
-    const { woolixOrder, receipt } = await waitForCfaWoolixOrder(jobId, { maxMs: 120_000, intervalMs: 2500 });
-    const st = String(woolixOrder?.status || placed.status || "queued").toLowerCase();
-    if (st === "failed") {
-      throw new Error(woolixOrder?.error || "Order failed");
-    }
-    if (!receipt || typeof receipt !== "object") {
-      throw new Error("Order is still processing — check Track order in a minute.");
-    }
-    const woolixCost = cfaWholesaleUsd(detail, creditUsd);
-    const creditsUsed = woolixCreditsFromObject(woolixOrder) ?? (Number(receipt.credit_used) || null);
-    const deliverable = cfaDeliverableFromReceipt(receipt, {
-      job_id: jobId,
-      reward_name: cfaRewardKey(detail) || reward_name,
-      expires_on: detail.expires_on,
-      store_name: receipt.vendor_name,
+    deducted = true;
+    const result = await fulfillRewardsCryptoPurchase(rewards_payload, {
+      ...rewardsFulfillDeps({}),
+      userId: user.id,
+      userEmail: user.email,
     });
+    const row = result.rewards_order || {};
     upsertOrder(DATA_DIR, {
-      id: randomUUID(),
-      logged_at: new Date().toISOString(),
-      job_id: jobId,
-      status: st === "confirmed" ? "confirmed" : st || "queued",
-      brand: "cfa",
-      brand_name: "Chick-fil-A",
-      store_name: receipt.vendor_name || location_number,
-      items_summary: `${label} @ ${receipt.vendor_name || "Chick-fil-A"}`,
-      cvs_label: label,
-      cfa_reward_name: cfaRewardKey(detail) || reward_name,
-      cfa_expires_on: detail.expires_on || null,
-      cfa_receipt: receipt,
+      ...row,
       payment_method: "balance",
       balance_charged: total,
       customer_total: moneyUsd(total),
-      woolix_cost_usd: woolixCost > 0 ? woolixCost : null,
-      api_subtotal: woolixCost > 0 ? moneyUsd(woolixCost) : null,
-      credits_used: creditsUsed,
-      credits_remaining: receipt.credit_remaining ?? null,
       user_id: user.id,
       user_email: user.email,
-      cvs_coupons: [deliverable],
     });
     syncUsersToStoreConfig();
     const fresh = publicUser(findUserById(DATA_DIR, user.id));
     res.json({
       ok: true,
-      status: st,
-      order_id: jobId,
-      coupons: [deliverable],
-      cfa_receipt: receipt,
+      status: result.status || "confirmed",
+      order_id: result.job_id,
+      job_ids: result.job_ids,
+      coupons: result.coupons,
       total,
-      unit_price: total,
       balance: fresh?.balance ?? 0,
     });
   } catch (e) {
@@ -2226,7 +2311,7 @@ app.post("/api/admin/crypto/confirm", async (req, res) => {
     const result = await finalizeCheckout({
       dataDir: DATA_DIR,
       checkoutId,
-      placeWoolix: placeWoolixOrder,
+      placeOrder: placeOrderForPending,
     });
     if (result.ok && result.job_id) {
       p = findPending(DATA_DIR, checkoutId);

@@ -6,7 +6,7 @@
 <meta name="description" content="Pickup, delivery, and curbside from restaurants near you."><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>AioGrub — Pickup &amp; Delivery</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="foodrun.css?v=aiogrub5">
+<link rel="stylesheet" href="foodrun.css?v=aiogrub6">
 </head>
 <body>
 
@@ -1741,17 +1741,105 @@ function rewardsSheetShell(kind,bodyHtml){
     <div class="rewards-sheet-body">${bodyHtml}</div>`;
 }
 function rewardsBalanceBar(signInBtnId){
-  if(S.user){
-    return `<div class="rewards-balance-bar is-ready">
-      <span class="rewards-balance-label">Balance</span>
-      <strong class="rewards-balance-amt">${money(S.user.balance)}</strong>
-      <span class="rewards-balance-note">Pay at checkout</span>
-    </div>`;
+  return rewardsPayHeader(signInBtnId);
+}
+function rewardsPayHeader(signInId){
+  const balOn=balancePayEnabled();
+  const cryptoOn=cryptoUsesNowpayments();
+  const balLine=S.user&&balOn
+    ?`<div class="rewards-pay-pill is-balance"><span>Balance</span><strong>${money(S.user.balance)}</strong></div>`
+    :balOn?`<button type="button" class="btn ghost btn-sm" id="${esc(signInId)}">Sign in for balance</button>`:"";
+  const cryptoLine=cryptoOn?`<div class="rewards-pay-pill is-crypto"><span>Crypto</span><strong>NOWPayments</strong></div>`:"";
+  const hint=cryptoOn&&balOn
+    ?"Add items to your cart, then pay with balance or crypto — crypto works without an account."
+    :cryptoOn
+    ?"Pay with crypto at checkout — no sign-in required."
+    :"Sign in to pay from your AioGrub balance.";
+  return `<div class="rewards-pay-header">
+    <div class="rewards-pay-header-row">${balLine}${cryptoLine}</div>
+    <p class="rewards-pay-header-hint">${hint}</p>
+  </div>`;
+}
+let CFA_CART=[];
+function cfaCartHas(key){return CFA_CART.some(l=>l.reward_name===key);}
+function cfaCartAdd(line){
+  if(cfaCartHas(line.reward_name))return;
+  if(CFA_CART.length>=8){toast("Max 8 items per checkout",1);return;}
+  CFA_CART.push(line);
+}
+function cfaCartRemove(key){CFA_CART=CFA_CART.filter(l=>l.reward_name!==key);}
+function cfaCartTotal(){return round2(CFA_CART.reduce((a,l)=>a+(Number(l.price)||0),0));}
+function cfaLocatorFields(){
+  return {
+    location_number:$("#cfastoresel")?.value?.trim()||"",
+    fulfillment_method:Number(document.querySelector('input[name="cfafulfill"]:checked')?.value)||1,
+    first_name:$("#cfafirst")?.value?.trim()||"Alex",
+    last_name:$("#cfalast")?.value?.trim()||"Reed",
+  };
+}
+function cfaBuildPayload(){
+  const loc=cfaLocatorFields();
+  return {kind:"cfa",items:CFA_CART.map(l=>({reward_name:l.reward_name})),...loc};
+}
+function startRewardsCryptoCheckout(rewards_payload,metaExtra={}){
+  if(!cryptoUsesNowpayments()){toast("Crypto checkout is not available",1);return Promise.reject();}
+  const email=($("#rwdcryptoemail")?.value||$("#pemail")?.value||"").trim().toLowerCase();
+  return fetch("/api/rewards/crypto/checkout",{
+    method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({rewards_payload,customer_email:email,meta:metaExtra}),
+  }).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
+    if(!ok)throw new Error(d.error||"Could not start crypto checkout");
+    const kind=String(rewards_payload?.kind||"");
+    const stash={checkoutId:d.checkoutId,total:d.total,rewardsKind:kind,brandName:metaExtra.brand_name||"",storeName:metaExtra.store_name||""};
+    syncNpCheckoutStash(stash);
+    rememberPendingCrypto(d.checkoutId,{brandName:stash.brandName,storeName:stash.storeName,total:d.total});
+    if(d.invoiceUrl){location.href=d.invoiceUrl;return d;}
+    throw new Error("No payment URL returned");
+  });
+}
+function rewardsCheckoutWithBalance(url,body,box,rewardsKind,retryFn,onSuccess){
+  if(!S.user){toast("Sign in to use balance",1);closeSheet();openAuth("login");return;}
+  if(box)box.innerHTML=`<p class="rewards-loading">Processing… this may take up to 2 minutes.</p>`;
+  fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+    .then(r=>r.json().then(d=>({ok:r.ok,d})))
+    .then(({ok,d})=>{
+      if(!ok)throw new Error(d.error||"Purchase failed");
+      if(d.balance!=null&&S.user){S.user.balance=d.balance;syncAuthUI();}
+      if(onSuccess)onSuccess();
+      const coupons=(d.coupons||[]).map(c=>({...c,job_id:c.job_id||d.order_id}));
+      renderCvsCodesOnlySheet({...d,coupons,total:d.total,cvs_label:coupons[0]?.reward||d.cvs_label},{rewardsKind});
+      toast("Ready");
+    })
+    .catch(e=>{
+      if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>
+        <button type="button" class="btn ghost" id="rwretry" style="margin-top:10px">Back</button>`;
+      $("#rwretry")?.addEventListener("click",retryFn);
+      toast(e.message,1);
+    });
+}
+async function rewardsPayOrCrypto({total,rewards_payload,meta,balanceUrl,balanceBody,box,rewardsKind,retryFn}){
+  const cryptoOk=cryptoUsesNowpayments();
+  const balOk=S.user&&balancePayEnabled()&&S.user.balance>=total;
+  if(balOk&&!cryptoOk){
+    rewardsCheckoutWithBalance(balanceUrl,balanceBody,box,rewardsKind,retryFn);
+    return;
   }
-  return `<div class="rewards-balance-bar needs-auth">
-      <p>Sign in to pay from your <strong>AioGrub</strong> balance.</p>
-      <button type="button" class="btn" id="${esc(signInBtnId)}">Sign in</button>
-    </div>`;
+  if(cryptoOk&&!balOk&&!S.user){
+    try{await startRewardsCryptoCheckout(rewards_payload,meta);}catch(e){toast(e.message,1);}
+    return;
+  }
+  if(balOk&&cryptoOk){
+    const useCrypto=confirm(`Pay ${money(total)} with balance (${money(S.user.balance)})?\n\nOK = balance · Cancel = pay with crypto instead`);
+    if(useCrypto){rewardsCheckoutWithBalance(balanceUrl,balanceBody,box,rewardsKind,retryFn);return;}
+    try{await startRewardsCryptoCheckout(rewards_payload,meta);}catch(e){toast(e.message,1);}
+    return;
+  }
+  if(cryptoOk){
+    try{await startRewardsCryptoCheckout(rewards_payload,meta);}catch(e){toast(e.message,1);}
+    return;
+  }
+  if(!S.user){toast("Sign in or enable crypto payments",1);openAuth("login");return;}
+  toast("Insufficient balance",1);
 }
 function rewardsFeaturedCardHtml(o,ix,kind){
   const chevron=kind==="chevron";
@@ -1992,44 +2080,58 @@ function renderChevronOffers(data,opts={}){
   bindRewardsBuyHandlers(box,(offer,qty)=>purchaseChevronOffer(offer||"chevron",qty));
 }
 function purchaseChevronOffer(offerValue,qty){
-  if(!S.user){toast("Sign in to buy rewards accounts",1);closeSheet();openAuth("login");return;}
   const box=$("#chevronbox");
-  if(box){box.innerHTML=`<p class="payhint" style="margin:20px 0">Processing ${qty} account(s)… allow up to 90 seconds.</p>`;}
-  fetch("/api/chevron/purchase",{
-    method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({offer:offerValue||"chevron",qty}),
-  }).then(r=>r.json().then(d=>({ok:r.ok,d})))
+  const offer=String(offerValue||"chevron");
+  const payload={kind:"chevron",offer,qty};
+  fetch("/api/rewards/quote",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})
+    .then(r=>r.json().then(d=>({ok:r.ok,d})))
     .then(({ok,d})=>{
-      if(!ok)throw new Error(d.error||"Purchase failed");
-      renderCvsCodesOnlySheet({...d,coupons:d.coupons,total:d.total},{rewardsKind:"chevron"});
-      toast(d.coupons?.length?"Account details ready":"Order placed");
+      if(!ok)throw new Error(d.error||"Could not price");
+      const meta={brand_name:"Chevron & Texaco",store_name:"Rewards",items_summary:`Chevron accounts × ${qty}`};
+      if(S.user&&balancePayEnabled()&&S.user.balance>=d.total)
+        return rewardsCheckoutWithBalance("/api/chevron/purchase",{offer,qty},box,"chevron",openChevronRewards);
+      if(cryptoUsesNowpayments()) return startRewardsCryptoCheckout(payload,meta);
+      if(!S.user){closeSheet();openAuth("login");throw new Error("Sign in or pay with crypto");}
+      throw new Error("Insufficient balance — pay with crypto or top up");
     })
-    .catch(e=>{
-      if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>
-        <button type="button" class="btn ghost" id="chevronretryoffers" style="margin-top:10px">Back to offers</button>`;
-      $("#chevronretryoffers")?.addEventListener("click",()=>{
-        fetch("/api/chevron/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderChevronOffers(dd)).catch(()=>{});
-      });
-      toast(e.message,1);
-    });
+    .catch(e=>{if(e.message)toast(e.message,1);});
 }
 function cfaMenuCardHtml(o,ix){
+  const key=String(o.reward_name||o.offer||"");
   const label=o.label||o.reward||"Reward item";
   const price=o.price!=null?o.price:o.price_usd;
   const day=o.daypart?String(o.daypart).charAt(0).toUpperCase()+String(o.daypart).slice(1):"";
-  const exp=o.expires_on?`Through ${o.expires_on}`:"";
-  return `<article class="rewards-coupon-card rewards-coupon-card--cfa" data-i="${ix}">
-    <div class="rewards-coupon-top">
-      <span class="rewards-coupon-face rewards-coupon-face--text">${esc(day||"Today")}</span>
-      <span class="rewards-stock-pill">${esc(exp||"Menu reward")}</span>
+  const exp=o.expires_on?`Exp ${o.expires_on}`:"Today";
+  const inCart=cfaCartHas(key);
+  return `<article class="cfa-menu-card${inCart?" is-in-cart":""}" data-reward="${esc(key)}">
+    <div class="cfa-menu-card-top">
+      <span class="cfa-menu-daypart">${esc(day||"Menu")}</span>
+      <span class="cfa-menu-exp">${esc(exp)}</span>
     </div>
-    <h4 class="rewards-coupon-title">${esc(label)}</h4>
-    <p class="rewards-coupon-meta">${o.retail_price!=null?`Menu ${money(o.retail_price)}`:""}${o.credits?` · ${o.credits} credits wholesale`:""}</p>
-    <div class="rewards-coupon-foot">
-      <span class="rewards-coupon-price">${money(price)}</span>
-      <button type="button" class="btn rewards-buy-btn" data-cfa-buy="${esc(String(o.reward_name||o.offer||""))}">Order</button>
+    <h4 class="cfa-menu-title">${esc(label)}</h4>
+    <p class="cfa-menu-retail">${o.retail_price!=null?`≈ ${money(o.retail_price)} menu value`:""}</p>
+    <div class="cfa-menu-foot">
+      <span class="cfa-menu-price">${money(price)}</span>
+      <button type="button" class="btn ${inCart?"ghost":"rewards-buy-btn"} cfa-add-btn" data-cfa-add="${esc(key)}"
+        data-cfa-label="${esc(label)}" data-cfa-price="${esc(String(price))}">${inCart?"Added":"Add"}</button>
     </div>
   </article>`;
+}
+function cfaCartBarHtml(){
+  const total=cfaCartTotal();
+  const n=CFA_CART.length;
+  if(!n)return "";
+  const lines=CFA_CART.map(l=>`<li><span>${esc(l.label)}</span><button type="button" class="cfa-cart-rm" data-cfa-rm="${esc(l.reward_name)}" aria-label="Remove">×</button></li>`).join("");
+  const balBtn=S.user&&balancePayEnabled()?`<button type="button" class="btn ghost cfa-checkout-btn" id="cfabalpay">Balance ${money(total)}</button>`:"";
+  const cryptoBtn=cryptoUsesNowpayments()?`<button type="button" class="btn cfa-checkout-btn" id="cfacryptopay">Crypto ${money(total)}</button>`:"";
+  return `<div class="cfa-cart-bar" id="cfacartbar">
+    <div class="cfa-cart-bar-inner">
+      <div class="cfa-cart-summary"><strong>${n} item${n===1?"":"s"}</strong><span>${money(total)}</span></div>
+      <ul class="cfa-cart-lines">${lines}</ul>
+      ${!S.user&&cryptoUsesNowpayments()?`<label class="field cfa-cart-email"><span>Email (optional)</span><input type="email" id="rwdcryptoemail" placeholder="For support &amp; order lookup"></label>`:""}
+      <div class="cfa-cart-actions">${balBtn}${cryptoBtn}</div>
+    </div>
+  </div>`;
 }
 function renderCfaRewards(data,storeState={}){
   const box=$("#cfabox");
@@ -2043,37 +2145,40 @@ function renderCfaRewards(data,storeState={}){
     :`<option value="">Find stores with your ZIP first</option>`;
   const lunch=offers.filter(o=>o.daypart==="lunch"||o.daypart==="any");
   const breakfast=offers.filter(o=>o.daypart==="breakfast");
-  const grid=(list,baseIx)=>list.length?`<div class="rewards-coupon-grid">${list.map((o,i)=>cfaMenuCardHtml(o,baseIx+i)).join("")}</div>`:"";
+  const grid=(list)=>list.length?`<div class="cfa-menu-grid">${list.map((o,i)=>cfaMenuCardHtml(o,i)).join("")}</div>`:"";
   box.innerHTML=`
     ${balNote}
-    <div class="cfa-locator">
-      <label class="field"><span>ZIP code</span>
-        <div class="cfa-zip-row">
-          <input type="text" id="cfazip" maxlength="5" inputmode="numeric" placeholder="92618" value="${esc(zip)}">
-          <button type="button" class="btn ghost" id="cfafindstores">Find restaurants</button>
+    <div class="cfa-setup-card">
+      <div class="cfa-locator">
+        <label class="field"><span>ZIP code</span>
+          <div class="cfa-zip-row">
+            <input type="text" id="cfazip" maxlength="5" inputmode="numeric" placeholder="92618" value="${esc(zip)}">
+            <button type="button" class="btn ghost" id="cfafindstores">Find restaurants</button>
+          </div>
+        </label>
+        <label class="field"><span>Restaurant</span>
+          <select id="cfastoresel">${storeOpts}</select>
+        </label>
+        <div class="cfa-fulfill">
+          <span class="cfa-fulfill-label">Pickup</span>
+          <label><input type="radio" name="cfafulfill" value="1" checked> Carry-out</label>
+          <label><input type="radio" name="cfafulfill" value="2"> Drive-thru</label>
         </div>
-      </label>
-      <label class="field"><span>Restaurant</span>
-        <select id="cfastoresel">${storeOpts}</select>
-      </label>
-      <div class="cfa-fulfill">
-        <span class="cfa-fulfill-label">Pickup</span>
-        <label><input type="radio" name="cfafulfill" value="1" checked> Carry-out</label>
-        <label><input type="radio" name="cfafulfill" value="2"> Drive-thru</label>
-      </div>
-      <div class="cfa-name-row">
-        <label class="field"><span>First name</span><input id="cfafirst" value="Alex" maxlength="40"></label>
-        <label class="field"><span>Last name</span><input id="cfalast" value="Reed" maxlength="40"></label>
+        <div class="cfa-name-row">
+          <label class="field"><span>First name</span><input id="cfafirst" value="Alex" maxlength="40"></label>
+          <label class="field"><span>Last name</span><input id="cfalast" value="Reed" maxlength="40"></label>
+        </div>
       </div>
     </div>
-    ${breakfast.length?`<p class="rewards-section-label">Breakfast</p>${grid(breakfast,0)}`:""}
-    ${lunch.length?`<p class="rewards-section-label">${breakfast.length?"Lunch":"Today's menu"}</p>${grid(lunch,breakfast.length)}`:""}
+    ${breakfast.length?`<p class="rewards-section-label">Breakfast</p>${grid(breakfast)}`:""}
+    ${lunch.length?`<p class="rewards-section-label">${breakfast.length?"Lunch":"Today's menu"}</p>${grid(lunch)}`:""}
     ${!offers.length?`<p class="empty">No Chick-fil-A reward items are listed today. Try again later.</p>`:""}
-    <div id="cfaresult" class="cvs-result hidden"></div>`;
+    <p class="payhint" style="font-size:12px;margin:12px 0 80px">Add multiple reward items — we place each on your account and deliver all pickup codes together.</p>
+    ${cfaCartBarHtml()}`;
   $("#cfasignin")?.addEventListener("click",()=>{closeSheet();openAuth("login");});
   $("#cfafindstores")?.addEventListener("click",()=>{
     const z=$("#cfazip")?.value?.trim()||"";
-  fetch(`/api/cfa/stores?zip=${encodeURIComponent(z)}`,{credentials:"same-origin"})
+    fetch(`/api/cfa/stores?zip=${encodeURIComponent(z)}`,{credentials:"same-origin"})
       .then(r=>r.json().then(d=>({ok:r.ok,d})))
       .then(({ok,d})=>{
         if(!ok)throw new Error(d.error||"Could not find stores");
@@ -2082,12 +2187,52 @@ function renderCfaRewards(data,storeState={}){
       })
       .catch(e=>toast(e.message,1));
   });
-  box.querySelectorAll("[data-cfa-buy]").forEach(btn=>{
-    btn.onclick=()=>purchaseCfaOrder(btn.dataset.cfaBuy||"");
+  box.querySelectorAll("[data-cfa-add]").forEach(btn=>{
+    btn.onclick=()=>{
+      const key=btn.dataset.cfaAdd;
+      if(cfaCartHas(key)){cfaCartRemove(key);renderCfaRewards(data,storeState);return;}
+      cfaCartAdd({reward_name:key,label:btn.dataset.cfaLabel||"",price:Number(btn.dataset.cfaPrice)});
+      renderCfaRewards(data,storeState);
+    };
   });
+  box.querySelectorAll("[data-cfa-rm]").forEach(btn=>{
+    btn.onclick=()=>{cfaCartRemove(btn.dataset.cfaRm);renderCfaRewards(data,storeState);};
+  });
+  const runBalance=()=>cfaCheckoutBalance(data,storeState);
+  const runCrypto=()=>cfaCheckoutCrypto(data,storeState);
+  $("#cfabalpay")?.addEventListener("click",runBalance);
+  $("#cfacryptopay")?.addEventListener("click",runCrypto);
+}
+function cfaCheckoutPrep(){
+  if(!CFA_CART.length){toast("Add at least one item",1);return null;}
+  const loc=cfaLocatorFields();
+  if(!loc.location_number){toast("Pick a restaurant (use Find restaurants)",1);return null;}
+  return {payload:cfaBuildPayload(),total:cfaCartTotal(),storeName:$("#cfastoresel option:checked")?.textContent||"Chick-fil-A"};
+}
+function cfaCheckoutBalance(menuData,storeState){
+  const prep=cfaCheckoutPrep();if(!prep)return;
+  if(!S.user){toast("Sign in to use balance",1);closeSheet();openAuth("login");return;}
+  const box=$("#cfabox");
+  rewardsCheckoutWithBalance("/api/cfa/purchase",prep.payload,box,"cfa",()=>renderCfaRewards(menuData,storeState),()=>{CFA_CART=[];});
+}
+async function cfaCheckoutCrypto(menuData,storeState){
+  const prep=cfaCheckoutPrep();if(!prep)return;
+  const box=$("#cfabox");
+  if(box)box.innerHTML=`<p class="rewards-loading">Opening crypto checkout…</p>`;
+  try{
+    await startRewardsCryptoCheckout(prep.payload,{
+      brand_name:"Chick-fil-A Rewards",store_name:prep.storeName,
+      items_summary:`${CFA_CART.length} Chick-fil-A item(s)`,
+    });
+    CFA_CART=[];
+  }catch(e){
+    renderCfaRewards(menuData,storeState);
+    toast(e.message,1);
+  }
 }
 function openCfaRewards(){
-  sheet(rewardsSheetShell("cfa",`<div id="cfabox"><p class="rewards-loading">Loading menu…</p></div>`),
+  CFA_CART=[];
+  sheet(rewardsSheetShell("cfa",`<div id="cfabox" class="cfa-sheet"><p class="rewards-loading">Loading menu…</p></div>`),
   ()=>bindRewardsSheet("cfa"));
   const boot=()=>fetch("/api/cfa/rewards",{credentials:"same-origin"})
     .then(r=>r.json().then(d=>({ok:r.ok,d})))
@@ -2101,53 +2246,21 @@ function openCfaRewards(){
       .catch(e=>{const box=$("#cfabox");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
   }else boot().then(menu=>renderCfaRewards(menu)).catch(e=>{const box=$("#cfabox");if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>`;});
 }
-function purchaseCfaOrder(rewardName){
-  if(!S.user){toast("Sign in to order",1);closeSheet();openAuth("login");return;}
-  const store=$("#cfastoresel")?.value?.trim();
-  if(!store){toast("Pick a restaurant (find stores by ZIP)",1);return;}
-  const fulfillment=Number(document.querySelector('input[name="cfafulfill"]:checked')?.value)||1;
-  const first_name=$("#cfafirst")?.value?.trim()||"Alex";
-  const last_name=$("#cfalast")?.value?.trim()||"Reed";
-  const box=$("#cfabox");
-  if(box)box.innerHTML=`<p class="rewards-loading">Placing your order… this can take up to 2 minutes.</p>`;
-  fetch("/api/cfa/purchase",{
-    method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({reward_name:rewardName,location_number:store,fulfillment_method:fulfillment,first_name,last_name}),
-  }).then(r=>r.json().then(d=>({ok:r.ok,d})))
-    .then(({ok,d})=>{
-      if(!ok)throw new Error(d.error||"Order failed");
-      const coupons=(d.coupons||[]).map(c=>({...c,job_id:c.job_id||d.order_id}));
-      renderCvsCodesOnlySheet({...d,coupons,total:d.total,cvs_label:coupons[0]?.reward},{rewardsKind:"cfa"});
-      toast("Order ready");
-    })
-    .catch(e=>{
-      if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>
-        <button type="button" class="btn ghost" id="cfaretry" style="margin-top:10px">Back to menu</button>`;
-      $("#cfaretry")?.addEventListener("click",openCfaRewards);
-      toast(e.message,1);
-    });
-}
 function purchaseCvsOffer(offerValue,qty){
-  if(!S.user){toast("Sign in to buy coupons",1);closeSheet();openAuth("login");return;}
   const box=$("#cvsbox");
-  if(box){box.innerHTML=`<p class="rewards-loading">Processing ${qty} coupon(s)… up to 90 seconds.</p>`;}
-  fetch("/api/cvs/purchase",{
-    method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({offer:offerValue,qty}),
-  }).then(r=>r.json().then(d=>({ok:r.ok,d})))
+  const payload={kind:"cvs",offer:Number(offerValue),qty};
+  fetch("/api/rewards/quote",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})
+    .then(r=>r.json().then(d=>({ok:r.ok,d})))
     .then(({ok,d})=>{
-      if(!ok)throw new Error(d.error||"Purchase failed");
-      renderCvsCodesOnlySheet(d);
-      toast(d.coupons?.length?"Coupons ready":"Order placed");
+      if(!ok)throw new Error(d.error||"Could not price");
+      const meta={brand_name:"CVS ExtraCare",store_name:"Coupons",items_summary:`CVS coupon × ${qty}`};
+      if(S.user&&balancePayEnabled()&&S.user.balance>=d.total)
+        return rewardsCheckoutWithBalance("/api/cvs/purchase",{offer:Number(offerValue),qty},box,"cvs",openCvsCoupons);
+      if(cryptoUsesNowpayments()) return startRewardsCryptoCheckout(payload,meta);
+      if(!S.user){closeSheet();openAuth("login");throw new Error("Sign in or pay with crypto");}
+      throw new Error("Insufficient balance — pay with crypto or top up");
     })
-    .catch(e=>{
-      if(box)box.innerHTML=`<p class="payhint warn">${esc(e.message)}</p>
-        <button type="button" class="btn ghost" id="cvsretryoffers" style="margin-top:10px">Back to offers</button>`;
-      $("#cvsretryoffers")?.addEventListener("click",()=>{
-        fetch("/api/cvs/offers",{credentials:"same-origin"}).then(r=>r.json()).then(dd=>renderCvsOffers(dd)).catch(()=>{});
-      });
-      toast(e.message,1);
-    });
+    .catch(e=>{if(e.message)toast(e.message,1);});
 }
 
 function refreshPricing(){
@@ -2867,6 +2980,7 @@ function handleNpReturn(checkoutId){
   function finalizeAndTrack(jobId,d){
     let s=null;
     try{s=JSON.parse(sessionStorage.getItem("fr_np_checkout")||"null");}catch(_){}
+    const rewardsKind=d.rewards_kind||s?.rewardsKind||null;
     S.lastPayment={
       method:"crypto",provider:"nowpayments",
       total:d.price_amount??s?.total??null,
@@ -2875,12 +2989,19 @@ function handleNpReturn(checkoutId){
       invoiceId:d.invoice_id||"",
       nowpaymentsPaymentId:d.nowpayments_payment_id||"",
       job_id:jobId,
+      rewardsKind,
     };
     try{sessionStorage.setItem("fr_last_crypto",JSON.stringify(S.lastPayment));}catch(_){}
     try{sessionStorage.removeItem("fr_np_checkout");}catch(_){}
     try{localStorage.removeItem(NP_CHECKOUT_LS_KEY);}catch(_){}
     clearPendingCrypto(checkoutId);
     history.replaceState({frStep:5,frJob:jobId},"",trackUrlForJob(jobId));
+  if(rewardsKind){
+      toast("Payment received — your rewards are ready");
+      const coupons=(d.coupons||[]).map(c=>({...c,job_id:c.job_id||jobId}));
+      renderCvsCodesOnlySheet({order_id:jobId,coupons,total:d.price_amount??s?.total},{rewardsKind});
+      return;
+    }
     toast("Payment received — preparing your order");
     startTrack(jobId);
   }
