@@ -1843,8 +1843,8 @@ function cfaLocatorFields(){
   return {
     location_number:$("#cfastoresel")?.value?.trim()||"",
     fulfillment_method:Number(document.querySelector('#cfabox input[name="cfafulfill"]:checked')?.value)||1,
-    first_name:$("#cfafirst")?.value?.trim()||"Alex",
-    last_name:$("#cfalast")?.value?.trim()||"Reed",
+    first_name:$("#cfafirst")?.value?.trim()||"",
+    last_name:$("#cfalast")?.value?.trim()||"",
   };
 }
 function cfaBuildPayload(){
@@ -2218,8 +2218,8 @@ function renderCfaRewards(data,storeState={}){
   const zip=storeState.zip||S.zip||"";
   const stores=storeState.stores||[];
   const fulfill=storeState.fulfillment_method===2?2:1;
-  const firstName=storeState.first_name!=null?String(storeState.first_name):"Alex";
-  const lastName=storeState.last_name!=null?String(storeState.last_name):"Reed";
+  const firstName=storeState.first_name!=null?String(storeState.first_name):"";
+  const lastName=storeState.last_name!=null?String(storeState.last_name):"";
   const balNote=rewardsBalanceBar("cfasignin");
   const storeOpts=stores.length
     ?stores.map(s=>`<option value="${esc(s.id)}"${storeState.selected===s.id?" selected":""}>${esc(s.name||s.id)} — ${esc(s.distance!=null?`${s.distance} mi`:"")}</option>`).join("")
@@ -2246,8 +2246,8 @@ function renderCfaRewards(data,storeState={}){
           <label><input type="radio" name="cfafulfill" value="2"${fulfill===2?" checked":""}> Drive-thru</label>
         </div>
         <div class="cfa-name-row">
-          <label class="field"><span>First name</span><input id="cfafirst" value="${esc(firstName)}" maxlength="40"></label>
-          <label class="field"><span>Last name</span><input id="cfalast" value="${esc(lastName)}" maxlength="40"></label>
+          <label class="field"><span>First name</span><input id="cfafirst" value="${esc(firstName)}" maxlength="40" placeholder="Pickup name" autocomplete="given-name"></label>
+          <label class="field"><span>Last name</span><input id="cfalast" value="${esc(lastName)}" maxlength="40" placeholder="Last name" autocomplete="family-name"></label>
         </div>
       </div>
     </div>
@@ -2288,6 +2288,7 @@ function cfaCheckoutPrep(){
   if(!CFA_CART.length){toast("Add at least one item",1);return null;}
   const loc=cfaLocatorFields();
   if(!loc.location_number){toast("Pick a restaurant (use Find restaurants)",1);return null;}
+  if(!loc.first_name||!loc.last_name){toast("Enter pickup first and last name",1);return null;}
   return {payload:cfaBuildPayload(),total:cfaCartTotal(),storeName:$("#cfastoresel option:checked")?.textContent||"Chick-fil-A"};
 }
 function cfaCheckoutBalance(menuData,storeState){

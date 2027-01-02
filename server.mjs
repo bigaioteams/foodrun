@@ -1922,13 +1922,19 @@ app.post("/api/cfa/purchase", async (req, res) => {
     res.status(400).json({ error: "Add at least one menu item." });
     return;
   }
+  const first_name = String(body.first_name || "").trim().slice(0, 40);
+  const last_name = String(body.last_name || "").trim().slice(0, 40);
+  if (!first_name || !last_name) {
+    res.status(400).json({ error: "Enter pickup first and last name." });
+    return;
+  }
   const rewards_payload = {
     kind: "cfa",
     items,
     location_number,
     fulfillment_method: Number(body.fulfillment_method) === 2 ? 2 : 1,
-    first_name: String(body.first_name || "Alex").trim().slice(0, 40) || "Alex",
-    last_name: String(body.last_name || "Reed").trim().slice(0, 40) || "Reed",
+    first_name,
+    last_name,
     selections:
       body.selections && typeof body.selections === "object" && !Array.isArray(body.selections)
         ? body.selections
